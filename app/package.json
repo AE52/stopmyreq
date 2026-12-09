@@ -1,0 +1,23 @@
+{
+  "name": "stopmyreq",
+  "version": "1.0.0",
+  "description": "Stop and intercept requests from open Chrome windows on macOS",
+  "author": "AE52",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AE52/stopmyreq.git"
+  },
+  "main": "main.js",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "node-forge": "^1.4.4"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2"
+  }
+}
