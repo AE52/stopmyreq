@@ -1,0 +1,472 @@
+// Burp benzeri MITM proxy: intercept, kill switch, HTTP geçmişi, repeater.
+const http = require('http');
+const https = require('https');
+const net = require('net');
+const tls = require('tls');
+const { EventEmitter } = require('events');
+const R = require('./raw');
+const { processForPort } = require('./system');
+
+const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
+  'te', 'trailer', 'upgrade']);
+const MAX_STORE = 2 * 1024 * 1024;
+const agents = {
+  'http:': new http.Agent({ keepAlive: true, maxSockets: 64 }),
+  'https:': new https.Agent({ keepAlive: true, maxSockets: 64 }),
+};
+
+function toHeaderObject(pairs, { dropHop = true } = {}) {
+  const obj = {};
+  for (const [k, v] of pairs) {
+    const lk = k.toLowerCase();
+    if (dropHop && HOP.has(lk)) continue;
+    if (lk === 'content-length') continue;
+    if (obj[k] === undefined) obj[k] = v;
+    else obj[k] = [].concat(obj[k], v);
+  }
+  return obj;
+}
+
+function flatPairs(pairs) {
+  const out = [];
+  for (const [k, v] of pairs) out.push(k, v);
+  return out;
+}
+
+function collect(stream) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    stream.on('data', (c) => chunks.push(c));
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+  });
+}
+
+class InterceptProxy extends EventEmitter {
+  constructor({ ca, settings }) {
+    super();
+    this.ca = ca;
+    this.S = settings;
+    this.caTrusted = false;
+    this.queue = new Map();
+    this.history = new Map();
+    this.portProc = new Map();     // istemci portu -> Promise<süreç bilgisi>
+    this.clientSockets = new Set();
+    this.upstreams = new Set();
+    this.seq = 0;
+    this.histSeq = 0;
+    this.dirty = new Set();
+    this.timer = null;
+  }
+
+  // ---------- başlatma ----------
+
+  start(port) {
+    this.server = http.createServer();
+    this.server.on('connection', (sock) => this.trackClient(sock));
+    this.server.on('request', (req, res) => this.onRequest(req, res, 'http:'));
+    this.server.on('connect', (req, sock, head) => this.onConnect(req, sock, head));
+    this.server.on('upgrade', (req, sock, head) => this.onUpgrade(req, sock, head, 'http:'));
+    this.server.on('clientError', (_e, sock) => sock.destroy());
+
+    this.mitm = https.createServer({
+      SNICallback: (name, cb) => { try { cb(null, this.ca.contextFor(name)); } catch (e) { cb(e); } },
+      ALPNProtocols: ['http/1.1'],
+    });
+    this.mitm.on('request', (req, res) => this.onRequest(req, res, 'https:'));
+    this.mitm.on('upgrade', (req, sock, head) => this.onUpgrade(req, sock, head, 'https:'));
+    this.mitm.on('tlsClientError', () => {});
+    this.mitm.on('clientError', (_e, sock) => sock.destroy());
+
+    return new Promise((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(port, '127.0.0.1', () => { this.port = port; resolve(); });
+    });
+  }
+
+  stop() {
+    this.server?.close();
+    for (const s of this.clientSockets) s.destroy();
+  }
+
+  trackClient(sock) {
+    const port = sock.remotePort;
+    sock.proc = this.S.chromeOnly ? processForPort(port).catch(() => null) : Promise.resolve(null);
+    this.portProc.set(port, sock.proc);
+    this.clientSockets.add(sock);
+    sock.on('close', () => { this.clientSockets.delete(sock); this.portProc.delete(port); });
+    sock.on('error', () => {});
+  }
+
+  // Bu bağlantı hedef (Chrome) mi? Süreç bulunamazsa güvenli tarafta kal: hedef say.
+  async isTarget(port) {
+    if (!this.S.chromeOnly) return { target: true, proc: null };
+    const proc = await (this.portProc.get(port) || Promise.resolve(null));
+    return { target: !proc || proc.isChrome, proc };
+  }
+
+  inScope(url) {
+    try {
+      if (this.S.scope && !new RegExp(this.S.scope, 'i').test(url)) return false;
+      if (this.S.exclude && new RegExp(this.S.exclude, 'i').test(url)) return false;
+    } catch { /* geçersiz regex */ }
+    return true;
+  }
+
+  // ---------- kill switch ----------
+
+  async applyKill() {
+    if (!this.S.kill) return;
+    for (const id of [...this.queue.keys()]) this.decide(id, { action: 'drop' });
+    const jobs = [];
+    for (const s of this.clientSockets) {
+      jobs.push(this.isTarget(s.remotePort).then(({ target }) => { if (target) s.destroy(); }));
+    }
+    for (const u of this.upstreams) if (u.target) u.destroy();
+    await Promise.all(jobs);
+  }
+
+  // ---------- CONNECT (HTTPS / WSS tünelleri) ----------
+
+  async onConnect(req, sock, head) {
+    const [host, portStr] = req.url.split(/:(?=\d+$)/);
+    const port = Number(portStr) || 443;
+    const { target, proc } = await this.isTarget(sock.remotePort);
+    if (sock.destroyed) return;
+
+    if (target && this.S.kill) {
+      this.addHistory({ method: 'CONNECT', url: `https://${req.url}/`, kind: 'tunnel', proc, error: 'KILL SWITCH' }, true);
+      sock.end('HTTP/1.1 503 StopMyReq Kill Switch\r\n\r\n');
+      return;
+    }
+
+    if (target && this.S.mitm && this.caTrusted && port !== 80) {
+      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) sock.unshift(head);
+      this.mitm.emit('connection', sock);
+      return;
+    }
+
+    // Kör tünel (MITM yok): sadece host görünür
+    const entry = target && this.S.capture
+      ? this.addHistory({ method: 'CONNECT', url: `https://${req.url}/`, kind: 'tunnel', proc }) : null;
+    const up = net.connect(port, host, () => {
+      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) up.write(head);
+      sock.pipe(up).pipe(sock);
+      if (entry) this.patchHistory(entry, { status: 200, statusText: 'tünel' });
+    });
+    up.target = target;
+    this.upstreams.add(up);
+    up.on('close', () => { this.upstreams.delete(up); sock.destroy(); if (entry) this.patchHistory(entry, { done: true }); });
+    up.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); sock.destroy(); });
+    sock.on('close', () => up.destroy());
+  }
+
+  // ---------- WebSocket ----------
+
+  async onUpgrade(req, sock, head, scheme) {
+    const { target, proc } = await this.isTarget(req.socket.remotePort);
+    const url = scheme === 'http:' ? req.url : `https://${req.headers.host}${req.url}`;
+    if (target && this.S.kill) return sock.destroy();
+    let u;
+    try { u = new URL(url); } catch { return sock.destroy(); }
+    const entry = target && this.S.capture
+      ? this.addHistory({ method: req.method, url: url.replace(/^http/, 'ws'), kind: 'ws', proc,
+        reqHeaders: R.pairsFromRaw(req.rawHeaders) }) : null;
+    const port = Number(u.port) || (scheme === 'https:' ? 443 : 80);
+    const up = scheme === 'https:'
+      ? tls.connect({ host: u.hostname, port, servername: u.hostname, ALPNProtocols: ['http/1.1'] })
+      : net.connect(port, u.hostname);
+    up.target = target;
+    this.upstreams.add(up);
+    up.once(scheme === 'https:' ? 'secureConnect' : 'connect', () => {
+      const lines = [`${req.method} ${u.pathname}${u.search} HTTP/1.1`];
+      for (const [k, v] of R.pairsFromRaw(req.rawHeaders)) if (k.toLowerCase() !== 'proxy-connection') lines.push(`${k}: ${v}`);
+      up.write(lines.join('\r\n') + '\r\n\r\n');
+      if (head?.length) up.write(head);
+      up.pipe(sock).pipe(up);
+      if (entry) this.patchHistory(entry, { status: 101, statusText: 'websocket' });
+    });
+    up.on('close', () => { this.upstreams.delete(up); sock.destroy(); if (entry) this.patchHistory(entry, { done: true }); });
+    up.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); sock.destroy(); });
+    sock.on('error', () => {});
+    sock.on('close', () => up.destroy());
+  }
+
+  // ---------- HTTP istekleri ----------
+
+  async onRequest(req, res, scheme) {
+    // Proxy'nin kendisine gelen doğrudan istek (ör. http://127.0.0.1:8899/ca.pem)
+    if (scheme === 'http:' && !/^https?:\/\//i.test(req.url)) return this.serveLocal(req, res);
+
+    const url = scheme === 'http:' ? req.url : `https://${req.headers.host}${req.url}`;
+    const { target, proc } = await this.isTarget(req.socket.remotePort);
+    res.on('error', () => {});
+
+    if (target && this.S.kill) {
+      if (this.S.capture) this.addHistory({ method: req.method, url, proc, error: 'KILL SWITCH' }, true);
+      res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
+      return res.end('StopMyReq: KILL SWITCH açık — istek durduruldu.');
+    }
+
+    let body;
+    try { body = await collect(req); } catch { return; }
+    let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
+    let method = req.method;
+    let reqUrl = url;
+    const entry = target && this.S.capture
+      ? this.addHistory({ method, url, proc, reqHeaders: headers, reqBody: body }) : null;
+
+    // Intercept (istek aşaması)
+    const intercepted = target && this.S.intercept && this.inScope(url);
+    if (intercepted) {
+      const raw = R.buildRawRequest({ method, url, headers, body: R.bodyForDisplay(body, headers) });
+      const d = await this.enqueue({ stage: 'request', method, url, raw, proc, entry });
+      if (d.action === 'drop') {
+        if (entry) this.patchHistory(entry, { error: 'Drop edildi', done: true });
+        return req.socket.destroy();
+      }
+      if (d.raw != null && d.raw !== raw) {
+        try {
+          const p = R.parseRawRequest(d.raw, new URL(url).protocol);
+          method = p.method; reqUrl = p.url; headers = p.headers;
+          body = p.body === R.BINARY_PLACEHOLDER ? body : Buffer.from(p.body, 'utf8');
+          if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, reqBody: body, edited: true });
+        } catch (e) {
+          if (entry) this.patchHistory(entry, { error: `Düzenleme hatası: ${e.message}`, done: true });
+          res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+          return res.end(`StopMyReq: düzenlenen istek ayrıştırılamadı: ${e.message}`);
+        }
+      }
+      if (this.S.kill) return req.socket.destroy();
+    }
+
+    this.forward({ method, url: reqUrl, headers, body, target, entry, res, intercepted });
+  }
+
+  forward({ method, url, headers, body, target, entry, res, intercepted }) {
+    let u;
+    try { u = new URL(url); } catch (e) {
+      res.writeHead(400); return res.end(e.message);
+    }
+    const mod = u.protocol === 'https:' ? https : http;
+    const hdrs = toHeaderObject(headers);
+    if (body.length || !['GET', 'HEAD', 'DELETE', 'OPTIONS'].includes(method)) hdrs['content-length'] = String(body.length);
+    const up = mod.request({
+      protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
+      method, headers: hdrs, agent: agents[u.protocol], servername: u.hostname,
+    });
+    up.target = target;
+    this.upstreams.add(up);
+    const t0 = Date.now();
+    up.on('error', (e) => {
+      this.upstreams.delete(up);
+      if (entry) this.patchHistory(entry, { error: e.message, done: true });
+      if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`StopMyReq: ${e.message}`); }
+      else res.destroy();
+    });
+    up.on('response', async (ur) => {
+      this.upstreams.delete(up);
+      const resHeaders = R.pairsFromRaw(ur.rawHeaders);
+      if (entry) this.patchHistory(entry, { status: ur.statusCode, statusText: ur.statusMessage, resHeaders, ms: Date.now() - t0 });
+
+      // Intercept (yanıt aşaması): tamamını tamponla
+      if (intercepted && this.S.intercept && this.S.interceptResponses && !this.S.kill) {
+        let rbody;
+        try { rbody = await collect(ur); } catch (e) { return res.destroy(); }
+        const raw = R.buildRawResponse({ status: ur.statusCode, statusText: ur.statusMessage,
+          headers: resHeaders.filter(([k]) => !HOP.has(k.toLowerCase())), body: R.bodyForDisplay(rbody, resHeaders) });
+        const d = await this.enqueue({ stage: 'response', method, url, raw, status: ur.statusCode, entry });
+        if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Yanıt drop edildi', done: true }); return res.destroy(); }
+        let status = ur.statusCode, statusText = ur.statusMessage, outHeaders = resHeaders, outBody = rbody;
+        if (d.raw != null && d.raw !== raw) {
+          try {
+            const p = R.parseRawResponse(d.raw);
+            status = p.status; statusText = p.statusText;
+            const enc = resHeaders.find(([k]) => k.toLowerCase() === 'content-encoding');
+            if (p.body === R.BINARY_PLACEHOLDER) {
+              outBody = rbody;
+              outHeaders = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding').concat(enc ? [enc] : []);
+            } else {
+              outBody = Buffer.from(p.body, 'utf8');
+              outHeaders = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
+            }
+          } catch (e) { res.writeHead(502); return res.end(`StopMyReq: yanıt ayrıştırılamadı: ${e.message}`); }
+          if (entry) this.patchHistory(entry, { status, statusText, resHeaders: outHeaders, edited: true });
+        }
+        if (entry) this.patchHistory(entry, { resBody: outBody.subarray(0, MAX_STORE), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
+        const h = outHeaders.filter(([k]) => !HOP.has(k.toLowerCase()) && k.toLowerCase() !== 'content-length');
+        h.push(['Content-Length', String(outBody.length)]);
+        res.writeHead(status, statusText, flatPairs(h));
+        return res.end(outBody);
+      }
+
+      // Akış halinde ilet, geçmiş için ilk 2 MB'ı sakla
+      const h = resHeaders.filter(([k]) => !HOP.has(k.toLowerCase()));
+      try { res.writeHead(ur.statusCode, ur.statusMessage, flatPairs(h)); } catch { return res.destroy(); }
+      const chunks = [];
+      let stored = 0;
+      let size = 0;
+      ur.on('data', (c) => {
+        size += c.length;
+        if (entry && stored < MAX_STORE) { chunks.push(c); stored += c.length; }
+      });
+      ur.pipe(res);
+      ur.on('end', () => {
+        if (entry) {
+          const buf = Buffer.concat(chunks);
+          this.patchHistory(entry, { resBody: buf.subarray(0, MAX_STORE), resTruncated: size > MAX_STORE, size, done: true });
+        }
+      });
+      ur.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
+      res.on('close', () => { if (!ur.complete) ur.destroy(); });
+    });
+    up.end(body);
+  }
+
+  serveLocal(req, res) {
+    if (req.url === '/ca.pem') {
+      res.writeHead(200, { 'content-type': 'application/x-pem-file', 'content-disposition': 'attachment; filename="stopmyreq-ca.pem"' });
+      return res.end(require('fs').readFileSync(this.ca.certPath));
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<h1>StopMyReq proxy</h1><p><a href="/ca.pem">CA sertifikası</a></p>');
+  }
+
+  // ---------- intercept kuyruğu ----------
+
+  enqueue({ stage, method, url, raw, proc, status, entry }) {
+    return new Promise((resolve) => {
+      const id = ++this.seq;
+      const item = { id, stage, method, url, raw, status, ts: Date.now(), process: proc?.name || '', entryId: entry?.id, resolve };
+      this.queue.set(id, item);
+      this.emit('queue-add', this.queueSummary(item));
+      this.emit('status');
+    });
+  }
+
+  queueSummary(it) {
+    const { resolve, ...rest } = it;
+    return rest;
+  }
+
+  decide(id, decision) {
+    const it = this.queue.get(id);
+    if (!it) return false;
+    this.queue.delete(id);
+    this.emit('queue-remove', id);
+    this.emit('status');
+    it.resolve(decision);
+    return true;
+  }
+
+  // ---------- geçmiş ----------
+
+  addHistory(fields, done = false) {
+    const id = ++this.histSeq;
+    const e = { id, ts: Date.now(), kind: 'http', status: null, statusText: '', reqHeaders: [], reqBody: null,
+      resHeaders: [], resBody: null, size: 0, error: '', done, ...fields, process: fields.proc?.name || '' };
+    delete e.proc;
+    this.history.set(id, e);
+    while (this.history.size > (this.S.historyLimit || 5000)) {
+      const oldest = this.history.keys().next().value;
+      this.history.delete(oldest);
+      this.emit('history-remove', oldest);
+    }
+    this.markDirty(id);
+    return e;
+  }
+
+  patchHistory(e, patch) {
+    Object.assign(e, patch);
+    if (this.history.has(e.id)) this.markDirty(e.id);
+  }
+
+  markDirty(id) {
+    this.dirty.add(id);
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      const items = [...this.dirty].map((i) => this.history.get(i)).filter(Boolean).map((e) => this.histSummary(e));
+      this.dirty.clear();
+      if (items.length) this.emit('history', items);
+    }, 120);
+  }
+
+  histSummary(e) {
+    let host = '', path = e.url;
+    try { const u = new URL(e.url); host = u.host; path = u.pathname + u.search; } catch {}
+    const mime = (e.resHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '').split(';')[0];
+    return { id: e.id, ts: e.ts, kind: e.kind, method: e.method, url: e.url, host, path, status: e.status,
+      mime, size: e.size, error: e.error, done: e.done, edited: !!e.edited, process: e.process, ms: e.ms };
+  }
+
+  detail(id) {
+    const e = this.history.get(id);
+    if (!e) throw new Error('Kayıt bulunamadı');
+    const request = R.buildRawRequest({ method: e.method, url: e.url, headers: e.reqHeaders,
+      body: R.bodyForDisplay(e.reqBody, e.reqHeaders) });
+    let response;
+    if (e.status != null && e.kind === 'http') {
+      response = R.buildRawResponse({ status: e.status, statusText: e.statusText, headers: e.resHeaders,
+        body: e.done ? R.bodyForDisplay(e.resBody, e.resHeaders, e.resTruncated) : '[yükleniyor...]' });
+    } else if (e.error) response = `[hata] ${e.error}`;
+    else if (e.kind !== 'http') response = `[${e.kind}] ${e.status ? `${e.status} ${e.statusText}` : 'bağlanıyor'}`;
+    else response = '[yanıt bekleniyor]';
+    return { request, response, url: e.url, kind: e.kind };
+  }
+
+  clearHistory() {
+    this.history.clear();
+    this.emit('history-clear');
+  }
+
+  // ---------- Repeater ----------
+
+  async repeat(raw, scheme, follow) {
+    let { method, url, headers, body } = R.parseRawRequest(raw, scheme);
+    let buf = Buffer.from(body, 'utf8');
+    const t0 = Date.now();
+    const notes = [];
+    for (let hop = 0; hop < 10; hop++) {
+      const r = await this.oneShot(method, url, headers, buf);
+      if (follow && [301, 302, 303, 307, 308].includes(r.status)) {
+        const loc = r.headers.find(([k]) => k.toLowerCase() === 'location')?.[1];
+        if (loc) {
+          const next = new URL(loc, url).toString();
+          notes.push(`# ${r.status} → ${next}`);
+          if (r.status === 303 || ([301, 302].includes(r.status) && method === 'POST')) { method = 'GET'; buf = Buffer.alloc(0); }
+          const nu = new URL(next);
+          headers = headers.map(([k, v]) => (k.toLowerCase() === 'host' ? [k, nu.host] : [k, v]));
+          url = next;
+          continue;
+        }
+      }
+      const text = R.buildRawResponse({ status: r.status, statusText: r.statusText, headers: r.headers,
+        body: R.bodyForDisplay(r.body, r.headers) });
+      return { raw: (notes.length ? notes.join('\n') + '\n' : '') + text, ms: Date.now() - t0, size: r.body.length };
+    }
+    throw new Error('Çok fazla yönlendirme');
+  }
+
+  oneShot(method, url, headers, body) {
+    return new Promise((resolve, reject) => {
+      const u = new URL(url);
+      const mod = u.protocol === 'https:' ? https : http;
+      const hdrs = toHeaderObject(headers);
+      if (body.length || !['GET', 'HEAD'].includes(method)) hdrs['content-length'] = String(body.length);
+      const req = mod.request({ hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
+        method, headers: hdrs, servername: u.hostname, timeout: 30000 }, async (res) => {
+        try {
+          resolve({ status: res.statusCode, statusText: res.statusMessage, headers: R.pairsFromRaw(res.rawHeaders), body: await collect(res) });
+        } catch (e) { reject(e); }
+      });
+      req.on('timeout', () => req.destroy(new Error('Zaman aşımı (30 sn)')));
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+}
+
+module.exports = { InterceptProxy };
