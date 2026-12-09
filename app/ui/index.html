@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>StopMyReq</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">StopMyReq</div>
+    <button id="btnKill" class="kill" title="Global kısayol: Cmd+Shift+9">KILL SWITCH</button>
+    <button id="btnIntercept" class="toggle">Intercept: KAPALI</button>
+    <button id="btnCapture" class="toggle rec">Geçmiş: AÇIK</button>
+    <span id="status" class="status"></span>
+  </header>
+  <div id="banner" class="banner hidden"></div>
+
+  <nav>
+    <button data-tab="proxy" class="active">Proxy <span id="qCount" class="pill"></span></button>
+    <button data-tab="history">HTTP History</button>
+    <button data-tab="repeater">Repeater</button>
+    <button data-tab="settings">Ayarlar</button>
+  </nav>
+
+  <main>
+    <section id="proxy" class="tab active">
+      <div class="toolbar">
+        <button id="btnForward" class="primary" title="Cmd+F">Forward</button>
+        <button id="btnDrop" title="Cmd+D">Drop</button>
+        <button id="btnForwardAll">Hepsini Forward</button>
+        <button id="btnDropAll">Hepsini Drop</button>
+        <button id="btnQToRepeater">Repeater'a gönder</button>
+        <label><input type="checkbox" id="chkResponses"> Yanıtları da yakala</label>
+        <span id="qInfo" class="muted"></span>
+      </div>
+      <div class="split">
+        <div class="list"><table><thead><tr><th>#</th><th>Aşama</th><th>Method</th><th>Host</th><th>Yol</th></tr></thead><tbody id="qBody"></tbody></table></div>
+        <textarea id="qEditor" spellcheck="false" placeholder="Intercept açıkken yakalanan istek burada görünür. Düzenleyip Forward'a bas."></textarea>
+      </div>
+    </section>
+
+    <section id="history" class="tab">
+      <div class="toolbar">
+        <input id="hFilter" placeholder="Filtre (URL / method / durum / süreç)">
+        <label><input type="checkbox" id="hHideStatic" checked> Statik dosyaları gizle</label>
+        <label><input type="checkbox" id="hFollow" checked> Sona kaydır</label>
+        <button id="btnClear">Temizle</button>
+        <button id="btnHToRepeater">Repeater'a gönder</button>
+        <span id="hInfo" class="muted"></span>
+      </div>
+      <div class="vsplit">
+        <div class="list" id="hList"><table><thead><tr><th>#</th><th>Method</th><th>Host</th><th>Yol</th><th>Durum</th><th>MIME</th><th>Boyut</th><th>Süre</th><th>Saat</th><th>Süreç</th></tr></thead><tbody id="hBody"></tbody></table></div>
+        <div class="pair">
+          <textarea id="hReq" readonly spellcheck="false"></textarea>
+          <textarea id="hRes" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <section id="repeater" class="tab">
+      <div class="toolbar">
+        <button id="btnSend" class="primary" title="Cmd+Enter">Gönder</button>
+        <select id="rScheme"><option value="https:">https</option><option value="http:">http</option></select>
+        <label><input type="checkbox" id="rFollow"> Yönlendirmeleri izle</label>
+        <span id="rInfo" class="muted"></span>
+      </div>
+      <div class="pair tall">
+        <textarea id="rReq" spellcheck="false">GET / HTTP/1.1
+Host: example.com
+Accept: */*
+
+</textarea>
+        <textarea id="rRes" readonly spellcheck="false"></textarea>
+      </div>
+    </section>
+
+    <section id="settings" class="tab">
+      <div class="form">
+        <h3>HTTPS sertifikası</h3>
+        <div class="row"><span id="caState"></span>
+          <button id="btnTrust">CA'yı anahtar zincirine ekle ve güven</button>
+          <button id="btnReveal">CA dosyasını göster</button></div>
+
+        <h3>Davranış</h3>
+        <label class="check"><input type="checkbox" id="sSystemProxy"> macOS sistem proxy'sini StopMyReq'e çevir (açık Chrome'lar anında geçer)</label>
+        <label class="check"><input type="checkbox" id="sMitm"> HTTPS içeriğini çöz (MITM)</label>
+        <label class="check"><input type="checkbox" id="sChromeOnly"> Sadece Chrome'u hedefle (diğer uygulamalar dokunulmadan geçer)</label>
+        <label class="check"><input type="checkbox" id="sFreeze"> Kill switch'te Chrome ağ sürecini de dondur (açık WebSocket'ler dahil her şey durur)</label>
+
+        <label>Intercept kapsamı (regex, boş = her şey)<input id="sScope" placeholder="ör. api\.example\.com"></label>
+        <label>Intercept dışı (regex)<input id="sExclude"></label>
+        <label>Kill switch global kısayolu<input id="sShortcut" placeholder="CommandOrControl+Shift+9"></label>
+        <label>Geçmiş limiti<input id="sLimit" type="number" min="100" step="100"></label>
+        <label>Proxy portu (yeniden başlatınca geçerli)<input id="sPort" type="number" min="1024" max="65535"></label>
+        <div class="row"><button id="btnSave" class="primary">Kaydet</button><span id="sInfo" class="muted"></span></div>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: #1e1f22; color: #ddd;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #2b2d31; border-bottom: 1px solid #111; }
+.brand { font-weight: 700; color: #ff8a3d; margin-right: 8px; font-size: 15px; }
+button { background: #3a3d43; color: #eee; border: 1px solid #50545b; border-radius: 4px; padding: 5px 12px; cursor: pointer; font: inherit; }
+button:hover { background: #474b52; }
+button.primary { background: #ff6f1a; border-color: #ff6f1a; color: #fff; font-weight: 600; }
+button.primary:hover { background: #ff8a3d; }
+button.kill { background: #5a1f1f; border-color: #b33; font-weight: 700; letter-spacing: .5px; }
+button.kill.on { background: #e53935; border-color: #ff6b6b; animation: pulse 1s infinite; }
+button.toggle.on { background: #ef6c00; border-color: #ff8a3d; color: #fff; }
+button.toggle.rec.on { background: #2e7d32; border-color: #4caf50; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(229,57,53,.35); } }
+.status { margin-left: auto; color: #999; }
+nav { display: flex; gap: 2px; padding: 0 12px; background: #2b2d31; }
+nav button { border: none; border-radius: 0; background: transparent; padding: 8px 14px; border-bottom: 2px solid transparent; }
+nav button.active { border-bottom-color: #ff6f1a; color: #fff; }
+.pill { background: #ef6c00; color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px; }
+.pill:empty { display: none; }
+main { flex: 1; min-height: 0; }
+.tab { display: none; height: 100%; flex-direction: column; }
+.tab.active { display: flex; }
+.toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; flex-wrap: wrap; }
+.muted { color: #888; }
+input, select { background: #2b2d31; color: #eee; border: 1px solid #50545b; border-radius: 4px; padding: 5px 8px; font: inherit; }
+#hFilter { width: 340px; }
+textarea { background: #16171a; color: #e6e6e6; border: 1px solid #333; border-radius: 4px; padding: 8px; resize: none;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; height: 100%; tab-size: 2; }
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 40%) 1fr; gap: 8px; padding: 0 12px 12px; }
+.vsplit { flex: 1; min-height: 0; display: grid; grid-template-rows: 45% 1fr; gap: 8px; padding: 0 12px 12px; }
+.pair { min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair.tall { flex: 1; padding: 0 12px 12px; }
+.list { overflow: auto; border: 1px solid #333; border-radius: 4px; background: #16171a; min-height: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { position: sticky; top: 0; background: #2b2d31; text-align: left; padding: 4px 6px; font-weight: 600; }
+td { padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; border-bottom: 1px solid #222; }
+tr { cursor: default; }
+tbody tr:hover { background: #24262a; }
+tr.sel { background: #3d2a1a !important; }
+tr.err td { color: #ef9a9a; }
+td.s2 { color: #81c784; } td.s3 { color: #64b5f6; } td.s4 { color: #ffb74d; } td.s5 { color: #e57373; }
+.form { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+.form label { display: flex; flex-direction: column; gap: 4px; }
+.form input { width: 100%; }
+.form button { align-self: flex-start; }
+.help { color: #aaa; line-height: 1.5; }
+kbd, code { background: #2b2d31; padding: 1px 5px; border-radius: 3px; }
+.banner { background: #4a3410; color: #ffd08a; padding: 6px 12px; border-bottom: 1px solid #6b4a14; }
+.hidden { display: none !important; }
+.form h3 { margin: 8px 0 0; color: #ff8a3d; font-size: 13px; text-transform: uppercase; letter-spacing: .5px; }
+.form label.check { flex-direction: row; align-items: center; gap: 8px; }
+.form label.check input { width: auto; }
+.row { display: flex; gap: 8px; align-items: center; }
+.ok { color: #81c784; } .bad { color: #e57373; }
+.form { overflow: auto; }
