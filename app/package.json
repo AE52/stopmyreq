@@ -1,8 +1,8 @@
 {
   "name": "stopmyreq",
   "productName": "StopMyReq",
-  "version": "1.0.0",
-  "description": "Stop and intercept requests from open Chrome windows on macOS",
+  "version": "1.1.0",
+  "description": "Stop and intercept requests from open Chrome windows on macOS and Windows",
   "author": "AE52",
   "license": "MIT",
   "repository": {
@@ -14,15 +14,21 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --mac"
+    "dist": "electron-builder --mac --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win"
   },
   "build": {
     "appId": "com.ae52.stopmyreq",
     "productName": "StopMyReq",
+    "copyright": "Copyright © 2026 AE52",
     "files": [
       "*.js",
-      "ui/**"
+      "ui/**",
+      "assets/**"
     ],
+    "icon": "build/icon.png",
+    "afterPack": "scripts/sign-mac.js",
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
@@ -34,9 +40,29 @@
           ]
         }
       ],
-      "identity": null
+      "identity": null,
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
     },
-    "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "signtoolOptions": {
+        "publisherName": "StopMyReq (AE52)"
+      }
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    }
   },
   "dependencies": {
     "node-forge": "^1.4.4"
