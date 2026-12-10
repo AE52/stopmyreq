@@ -2,6 +2,9 @@ const $ = (id) => document.getElementById(id);
 const call = (cmd, extra) => window.smr.call(cmd, extra);
 const STATIC_RE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\?|#|$)/i;
 
+const IS_MAC = window.smr.platform === 'darwin';
+document.body.classList.add(IS_MAC ? 'mac' : 'win');
+
 let st = { settings: {} };
 const queue = new Map();
 const edits = new Map();
@@ -9,8 +12,89 @@ let qSel = null;
 const hist = new Map();
 const hRows = new Map();
 let hSel = null;
+let hStatusFilter = '';
 
-// ---------- olaylar ----------
+// ---------- helpers ----------
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function splitUrl(url) {
+  try { const u = new URL(url); return [u.host, u.pathname + u.search]; } catch { return ['', url]; }
+}
+
+function fmtSize(n) {
+  if (!n) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}
+
+function fmtShortcut(acc) {
+  if (!acc) return '';
+  if (!IS_MAC) return acc.replace(/CommandOrControl|CmdOrCtrl|Command|Cmd|Control/gi, 'Ctrl');
+  const map = { commandorcontrol: '⌘', cmdorctrl: '⌘', command: '⌘', cmd: '⌘', control: '⌃', ctrl: '⌃',
+    shift: '⇧', alt: '⌥', option: '⌥', enter: '↵', return: '↵' };
+  return acc.split('+').map((k) => map[k.toLowerCase()] ?? k.toUpperCase()).join('');
+}
+
+function toast(text, kind = '') {
+  const t = el('div', `toast ${kind}`, text);
+  $('toasts').append(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, kind === 'error' ? 5000 : 2200);
+}
+
+// Raw HTTP text -> highlighted HTML (first line, header names, body)
+function highlight(raw) {
+  if (!raw) return '';
+  const lines = raw.split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length && /^(# |\[)/.test(lines[i])) out.push(`<span class="t-note">${esc(lines[i++])}</span>`);
+  if (i < lines.length) out.push(`<span class="t-start">${esc(lines[i++])}</span>`);
+  while (i < lines.length && lines[i] !== '') {
+    const line = lines[i++];
+    const c = line.indexOf(':');
+    out.push(c > 0 ? `<span class="t-key">${esc(line.slice(0, c))}</span>:${esc(line.slice(c + 1))}` : esc(line));
+  }
+  if (i < lines.length) {
+    const body = lines.slice(i).join('\n');
+    out.push(`<span class="t-body">${esc(body).replace(/(\[\[.*?\]\]|\[\.\.\. truncated\])/g, '<span class="t-note">$1</span>')}</span>`);
+  }
+  return out.join('\n');
+}
+
+function setView(id, raw, placeholder) {
+  const v = $(id);
+  v.dataset.raw = raw || '';
+  v.innerHTML = raw ? highlight(raw) : `<span class="placeholder">${esc(placeholder || '')}</span>`;
+  v.scrollTop = 0;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = el('textarea');
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('Copied', 'ok');
+}
+
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.onclick = () => { const raw = $(b.dataset.copy).dataset.raw; if (raw) copyText(raw); };
+}
+
+// ---------- events from main ----------
 
 window.smr.onEvent((m) => {
   switch (m.type) {
@@ -23,7 +107,8 @@ window.smr.onEvent((m) => {
     case 'history': return addHistory(m.data);
     case 'history-remove': hist.delete(m.data); hRows.get(m.data)?.remove(); hRows.delete(m.data); return updateHInfo();
     case 'history-clear':
-      hist.clear(); hRows.clear(); $('hBody').innerHTML = ''; hSel = null; $('hReq').value = ''; $('hRes').value = '';
+      hist.clear(); hRows.clear(); $('hBody').innerHTML = ''; hSel = null;
+      setView('hReq', ''); setView('hRes', '');
       return updateHInfo();
   }
 });
@@ -35,95 +120,131 @@ async function init() {
   fillSettingsForm();
   renderQueue();
   addHistory(snap.history);
+  setView('hReq', '', 'Select a request above.');
+  setView('hRes', '');
+  updateRepeaterTarget();
 }
 
-// ---------- üst çubuk ----------
+// ---------- top bar, sidebar, banners ----------
 
 function renderStatus(s) {
   st = s;
   const S = s.settings;
-  $('btnKill').classList.toggle('on', S.kill);
-  $('btnKill').textContent = S.kill ? '⛔ DURDURULDU — serbest bırak' : 'KILL SWITCH';
-  $('btnIntercept').classList.toggle('on', S.intercept);
-  $('btnIntercept').textContent = `Intercept: ${S.intercept ? 'AÇIK' : 'KAPALI'}`;
-  $('btnCapture').classList.toggle('on', S.capture);
-  $('btnCapture').textContent = `Geçmiş: ${S.capture ? 'AÇIK' : 'KAPALI'}`;
+  const key = fmtShortcut(S.killShortcut);
+
+  document.body.classList.toggle('killed', !!S.kill);
+  $('btnKill').classList.toggle('on', !!S.kill);
+  $('killLabel').textContent = S.kill ? 'Stopped' : 'Kill switch';
+  $('killHint').textContent = S.kill ? 'Click to release' : 'Stop all Chrome requests';
+  $('killKey').textContent = key;
+  $('killKey').classList.toggle('hidden', !key);
+  $('killBar').classList.toggle('hidden', !S.kill);
+  $('frozenInfo').textContent = `${s.frozen} network process${s.frozen === 1 ? '' : 'es'} paused`;
+  $('frozenInfo').classList.toggle('hidden', !s.frozen);
+
+  $('tglIntercept').checked = !!S.intercept;
+  $('tglCapture').checked = !!S.capture;
   $('chkResponses').checked = !!S.interceptResponses;
-  const parts = [`127.0.0.1:${S.port}`, s.systemProxy ? 'sistem proxy ✓' : 'sistem proxy ✕', `${s.connections} bağlantı`];
-  if (s.frozen) parts.push(`${s.frozen} Chrome ağ süreci donduruldu`);
-  $('status').textContent = parts.join(' · ');
+
+  $('hlProxy').className = `led ${s.listening ? 'on' : 'off'}`;
+  $('hlPort').textContent = `:${S.port}`;
+  $('hlSys').className = `led ${s.systemProxy ? 'on' : 'off'}`;
+  $('hlCa').className = `led ${S.mitm && s.caTrusted ? 'on' : S.mitm ? 'off' : ''}`;
+  $('hlConn').textContent = s.connections;
   $('qCount').textContent = s.queued || '';
-  $('btnKill').title = `Global kısayol: ${S.killShortcut || 'yok'}`;
-  document.title = S.kill ? '⛔ StopMyReq' : s.queued ? `(${s.queued}) StopMyReq` : 'StopMyReq';
+  $('sDot').classList.toggle('hidden', !!(s.systemProxy && (!S.mitm || s.caTrusted)));
 
-  const banner = $('banner');
+  document.title = S.kill ? 'StopMyReq (stopped)' : s.queued ? `StopMyReq (${s.queued})` : 'StopMyReq';
+
   let msg = '';
-  if (!s.systemProxy) msg = 'Sistem proxy\'si kapalı: Chrome trafiği bu uygulamaya gelmiyor. Ayarlar → "macOS sistem proxy\'si" seçeneğini aç.';
-  else if (S.mitm && !s.caTrusted) msg = 'HTTPS içeriği görünmüyor: CA sertifikası güvenilir değil. Ayarlar → "CA\'yı anahtar zincirine ekle ve güven". (Kill switch yine de çalışır.)';
-  banner.textContent = msg;
-  banner.classList.toggle('hidden', !msg);
-  $('caState').textContent = s.caTrusted ? '✓ CA güvenilir — HTTPS çözülüyor' : '✕ CA güvenilir değil';
-  $('caState').className = s.caTrusted ? 'ok' : 'bad';
+  let action = null;
+  if (!s.systemProxy) {
+    msg = 'System proxy is off, so Chrome traffic is not coming through StopMyReq.';
+    action = ['Turn on', () => set({ systemProxy: true })];
+  } else if (S.mitm && !s.caTrusted) {
+    msg = 'HTTPS content is hidden because the certificate is not trusted yet. The kill switch still works.';
+    action = ['Trust certificate', trustCA];
+  }
+  $('banner').classList.toggle('hidden', !msg);
+  $('bannerText').textContent = msg;
+  if (action) { $('bannerAction').textContent = action[0]; $('bannerAction').onclick = action[1]; }
+
+  $('caState').textContent = s.caTrusted ? 'Trusted' : 'Not trusted';
+  $('caState').className = `chip ${s.caTrusted ? 'ok' : 'warn'}`;
+  $('btnTrust').classList.toggle('hidden', !!s.caTrusted);
+
+  if (!queue.size) renderQueueEmpty();
 }
 
-function fillSettingsForm() {
-  const S = st.settings;
-  $('sSystemProxy').checked = S.systemProxy;
-  $('sMitm').checked = S.mitm;
-  $('sChromeOnly').checked = S.chromeOnly;
-  $('sFreeze').checked = S.freezeOnKill;
-  $('sScope').value = S.scope || '';
-  $('sExclude').value = S.exclude || '';
-  $('sShortcut').value = S.killShortcut || '';
-  $('sLimit').value = S.historyLimit;
-  $('sPort').value = S.port;
-}
-
-const set = (patch) => call('set', { patch }).catch((e) => alert(e.message));
-$('btnKill').onclick = () => set({ kill: !st.settings.kill });
-$('btnIntercept').onclick = () => set({ intercept: !st.settings.intercept });
-$('btnCapture').onclick = () => set({ capture: !st.settings.capture });
+const set = (patch) => call('set', { patch }).catch((e) => toast(e.message, 'error'));
+const toggleKill = () => set({ kill: !st.settings.kill });
+$('btnKill').onclick = toggleKill;
+$('btnRelease').onclick = () => set({ kill: false });
+$('tglIntercept').onchange = (e) => set({ intercept: e.target.checked });
+$('tglCapture').onchange = (e) => set({ capture: e.target.checked });
 $('chkResponses').onchange = (e) => set({ interceptResponses: e.target.checked });
 
 for (const b of document.querySelectorAll('nav button')) {
-  b.onclick = () => {
-    document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === b.dataset.tab));
-    if (b.dataset.tab === 'settings') fillSettingsForm();
-  };
+  b.onclick = () => showTab(b.dataset.tab);
 }
-const showTab = (name) => document.querySelector(`nav button[data-tab="${name}"]`).click();
-
-// ---------- Proxy / intercept ----------
-
-function splitUrl(url) {
-  try { const u = new URL(url); return [u.host, u.pathname + u.search]; } catch { return ['', url]; }
+function showTab(name) {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === name));
+  if (name === 'settings' && !settingsDirty()) fillSettingsForm();
 }
+const activeTab = () => document.querySelector('.tab.active').id;
 
-function td(text, cls) {
-  const el = document.createElement('td');
-  el.textContent = text ?? '';
-  if (cls) el.className = cls;
-  return el;
+// ---------- intercept ----------
+
+function renderQueueEmpty() {
+  const on = !!st.settings.intercept;
+  $('qEmpty').classList.toggle('hidden', queue.size > 0);
+  $('qEmptyTitle').textContent = on ? 'Waiting for requests' : 'Intercept is off';
+  $('qEmptyText').textContent = on
+    ? 'Requests from Chrome will stop here until you forward or drop them.'
+    : 'Turn it on to hold Chrome requests here before they are sent.';
+  $('qEmptyBtn').classList.toggle('hidden', on);
 }
+$('qEmptyBtn').onclick = () => set({ intercept: true });
 
 function renderQueue() {
   if (qSel == null || !queue.has(qSel)) qSel = queue.keys().next().value ?? null;
-  const body = $('qBody');
-  body.innerHTML = '';
+  const list = $('qList');
+  list.innerHTML = '';
   for (const it of queue.values()) {
     const [host, path] = splitUrl(it.url);
-    const tr = document.createElement('tr');
-    if (it.id === qSel) tr.className = 'sel';
-    tr.append(td(it.id), td(it.stage === 'response' ? `yanıt ${it.status}` : 'istek'), td(it.method), td(host), td(path));
-    tr.onclick = () => selectQueue(it.id);
-    body.append(tr);
+    const row = el('div', `qitem${it.id === qSel ? ' sel' : ''}`);
+    const isRes = it.stage === 'response';
+    row.append(
+      el('span', `m ${it.method}`, it.method),
+      el('span', 'q-host', host || it.url),
+      el('span', `stage${isRes ? ' res' : ''}`, isRes ? `Response ${it.status}` : 'Request'),
+      el('span', 'q-path', path),
+    );
+    if (it.process) row.append(el('span', 'q-meta', it.process));
+    row.onclick = () => selectQueue(it.id);
+    list.append(row);
   }
+  renderQueueEmpty();
+
   const ed = $('qEditor');
   const cur = queue.get(qSel);
-  if (!cur) { ed.value = ''; ed.dataset.id = ''; }
-  else if (ed.dataset.id !== String(qSel)) { ed.value = edits.get(qSel) ?? cur.raw; ed.dataset.id = String(qSel); }
-  $('qInfo').textContent = queue.size ? `${queue.size} bekleyen` : st.settings.intercept ? 'Bekleyen yok — istekler yakalanınca burada görünecek' : '';
+  if (!cur) {
+    ed.value = ''; ed.dataset.id = ''; ed.disabled = true;
+    $('qTitle').textContent = 'No request selected';
+  } else {
+    ed.disabled = false;
+    if (ed.dataset.id !== String(qSel)) { ed.value = edits.get(qSel) ?? cur.raw; ed.dataset.id = String(qSel); }
+    $('qTitle').textContent = `${cur.stage === 'response' ? 'Response' : 'Request'} #${cur.id} · ${cur.method} ${cur.url}`;
+  }
+  updateEditedChip();
+  for (const id of ['btnForward', 'btnDrop', 'btnQToRepeater']) $(id).disabled = !cur;
+  for (const id of ['btnForwardAll', 'btnDropAll']) $(id).disabled = !queue.size;
+}
+
+function updateEditedChip() {
+  const cur = queue.get(qSel);
+  $('qEdited').classList.toggle('hidden', !cur || $('qEditor').value === cur.raw);
 }
 
 function selectQueue(id) {
@@ -134,7 +255,10 @@ function selectQueue(id) {
   renderQueue();
 }
 
-$('qEditor').oninput = (e) => { if (e.target.dataset.id) edits.set(Number(e.target.dataset.id), e.target.value); };
+$('qEditor').oninput = (e) => {
+  if (e.target.dataset.id) edits.set(Number(e.target.dataset.id), e.target.value);
+  updateEditedChip();
+};
 
 async function forwardSel() {
   if (qSel == null) return;
@@ -151,28 +275,43 @@ $('btnDropAll').onclick = () => call('dropAll');
 $('btnQToRepeater').onclick = () => {
   const it = queue.get(qSel);
   if (it?.stage === 'request') toRepeater($('qEditor').value, it.url);
+  else toast('Only requests can be sent to Repeater', 'error');
 };
 
-// ---------- HTTP History ----------
+// ---------- history ----------
 
 function rowMatches(h) {
   if ($('hHideStatic').checked && STATIC_RE.test(h.path)) return false;
+  if (hStatusFilter === 'err' && !h.error) return false;
+  if (hStatusFilter && hStatusFilter !== 'err' && String(h.status ?? '')[0] !== hStatusFilter) return false;
   const f = $('hFilter').value.trim().toLowerCase();
   if (!f) return true;
   return `${h.method} ${h.url} ${h.status ?? ''} ${h.mime} ${h.process}`.toLowerCase().includes(f);
 }
 
-function fmtSize(n) { return !n ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+function td(text, cls, title) {
+  const c = el('td', cls, text ?? '');
+  if (title) c.title = title;
+  return c;
+}
 
 function fillRow(tr, h) {
   tr.innerHTML = '';
-  const statusText = h.error ? '✕' : (h.status ?? '…');
-  const sCell = td(statusText, h.status ? `s${String(h.status)[0]}` : '');
+  const method = h.kind === 'ws' ? 'WS' : h.method;
+  const mCell = el('td');
+  mCell.append(el('span', `m ${method}`, method));
+  let sText; let sCls;
+  if (h.error) { sText = h.error === 'KILL SWITCH' ? 'killed' : 'error'; sCls = 'e'; }
+  else if (h.status) { sText = String(h.status); sCls = `s${String(h.status)[0]}`; }
+  else { sText = '…'; sCls = 'p'; }
+  const sCell = el('td');
+  sCell.append(el('span', `st ${sCls}`, sText));
   if (h.error) sCell.title = h.error;
-  const pCell = td(h.path);
-  pCell.title = h.url;
-  tr.append(td(h.id + (h.edited ? ' ✎' : '')), td(h.method), td(h.host), pCell, sCell, td(h.mime),
-    td(fmtSize(h.size)), td(h.ms != null ? `${h.ms} ms` : ''), td(new Date(h.ts).toLocaleTimeString()), td(h.process));
+  tr.append(
+    td(h.id + (h.edited ? ' ✎' : ''), 'id'), mCell, td(h.host, '', h.host), td(h.path, 'path', h.url), sCell,
+    td(h.mime, 'dim'), td(fmtSize(h.size), 'n'), td(h.ms != null ? `${h.ms} ms` : '', 'n'),
+    td(new Date(h.ts).toLocaleTimeString([], { hour12: false }), 'dim'), td(h.process, 'dim'),
+  );
   tr.classList.toggle('err', !!h.error);
   tr.classList.toggle('sel', h.id === hSel);
   tr.style.display = rowMatches(h) ? '' : 'none';
@@ -195,86 +334,263 @@ function addHistory(items) {
   updateHInfo();
 }
 
-function updateHInfo() { $('hInfo').textContent = `${hist.size} kayıt`; }
-function refilter() { for (const [id, tr] of hRows) tr.style.display = rowMatches(hist.get(id)) ? '' : 'none'; }
-$('hFilter').oninput = refilter;
-$('hHideStatic').onchange = refilter;
+function updateHInfo() {
+  let shown = 0;
+  for (const tr of hRows.values()) if (tr.style.display !== 'none') shown++;
+  $('hInfo').textContent = shown === hist.size ? `${hist.size} requests` : `${shown} of ${hist.size}`;
+  $('hCount').textContent = hist.size || '';
+  $('hEmpty').classList.toggle('hidden', hist.size > 0);
+  $('btnClear').disabled = !hist.size;
+  $('btnHToRepeater').disabled = hSel == null;
+}
 
-function selectHistory(id) {
+function refilter() {
+  for (const [id, tr] of hRows) tr.style.display = rowMatches(hist.get(id)) ? '' : 'none';
+  $('hFilterClear').classList.toggle('hidden', !$('hFilter').value);
+  updateHInfo();
+}
+$('hFilter').oninput = refilter;
+$('hFilterClear').onclick = () => { $('hFilter').value = ''; refilter(); $('hFilter').focus(); };
+$('hHideStatic').onchange = refilter;
+for (const b of $('hStatus').querySelectorAll('button')) {
+  b.onclick = () => {
+    hStatusFilter = b.dataset.s;
+    $('hStatus').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    refilter();
+  };
+}
+
+function selectHistory(id, scroll = false) {
   hRows.get(hSel)?.classList.remove('sel');
   hSel = id;
-  hRows.get(id)?.classList.add('sel');
+  const tr = hRows.get(id);
+  tr?.classList.add('sel');
+  if (scroll) tr?.scrollIntoView({ block: 'nearest' });
   $('hFollow').checked = false;
+  updateHInfo();
   loadDetail(id);
+}
+
+function moveHistory(dir) {
+  const rows = [...hRows.entries()].filter(([, tr]) => tr.style.display !== 'none');
+  if (!rows.length) return;
+  const idx = rows.findIndex(([id]) => id === hSel);
+  const next = idx < 0 ? (dir > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, idx + dir));
+  selectHistory(rows[next][0], true);
 }
 
 async function loadDetail(id) {
   try {
     const d = await call('detail', { id });
     if (hSel !== id) return;
-    $('hReq').value = d.request;
-    $('hRes').value = d.response;
+    setView('hReq', d.request);
+    setView('hRes', d.response);
     $('hReq').dataset.url = d.url;
-  } catch (e) { $('hRes').value = `[${e.message}]`; }
+  } catch (e) { setView('hRes', `[${e.message}]`); }
 }
 
 $('btnClear').onclick = () => call('clearHistory');
-$('btnHToRepeater').onclick = () => { if ($('hReq').value) toRepeater($('hReq').value, $('hReq').dataset.url); };
+$('btnHToRepeater').onclick = () => {
+  const raw = $('hReq').dataset.raw;
+  if (raw) toRepeater(raw, $('hReq').dataset.url);
+};
 
-// ---------- Repeater ----------
+// ---------- repeater ----------
+
+let rScheme = 'https:';
+function setScheme(v) {
+  rScheme = v === 'http:' ? 'http:' : 'https:';
+  $('rScheme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === rScheme));
+  updateRepeaterTarget();
+}
+for (const b of $('rScheme').querySelectorAll('button')) b.onclick = () => setScheme(b.dataset.v);
+
+function updateRepeaterTarget() {
+  const lines = $('rReq').value.split('\n');
+  const m = (lines[0] || '').trim().match(/^(\S+)\s+(\S+)/);
+  const host = lines.find((l) => /^host\s*:/i.test(l))?.split(':').slice(1).join(':').trim();
+  let target = '';
+  if (m) target = /^https?:\/\//i.test(m[2]) ? `${m[1]} ${m[2]}` : host ? `${m[1]} ${rScheme}//${host}${m[2]}` : '';
+  $('rTarget').textContent = target;
+}
+$('rReq').oninput = updateRepeaterTarget;
 
 function toRepeater(raw, url) {
   $('rReq').value = raw;
-  try { $('rScheme').value = new URL(url).protocol; } catch {}
-  $('rRes').value = '';
+  try { setScheme(new URL(url).protocol); } catch { updateRepeaterTarget(); }
+  setView('rRes', '', 'Press Send to see the response.');
   $('rInfo').textContent = '';
+  $('rStatus').classList.add('hidden');
   showTab('repeater');
+  $('rReq').focus();
 }
 
 async function sendRepeater() {
-  $('rInfo').textContent = 'gönderiliyor…';
+  $('rInfo').textContent = 'Sending…';
   $('btnSend').disabled = true;
+  $('rStatus').classList.add('hidden');
   try {
-    const r = await call('repeat', { raw: $('rReq').value, scheme: $('rScheme').value, follow: $('rFollow').checked });
-    $('rRes').value = r.raw;
+    const r = await call('repeat', { raw: $('rReq').value, scheme: rScheme, follow: $('rFollow').checked });
+    setView('rRes', r.raw);
+    const code = r.raw.match(/^HTTP\/\S+\s+(\d{3})/m)?.[1];
+    if (code) {
+      $('rStatus').textContent = code;
+      $('rStatus').className = `pill s${code[0]}`;
+    }
     $('rInfo').textContent = `${r.ms} ms · ${fmtSize(r.size) || '0 B'}`;
   } catch (e) {
-    $('rRes').value = `[hata] ${e.message}`;
+    setView('rRes', `[error] ${e.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '')}`);
+    $('rStatus').textContent = 'failed';
+    $('rStatus').className = 'pill e';
     $('rInfo').textContent = '';
   } finally { $('btnSend').disabled = false; }
 }
 $('btnSend').onclick = sendRepeater;
 
-// ---------- Ayarlar ----------
+// ---------- settings ----------
 
-$('btnTrust').onclick = async () => {
-  $('caState').textContent = 'macOS parola penceresini onayla…';
-  try { await call('trustCA'); } catch (e) { alert(`CA eklenemedi: ${e.message}`); }
+const FIELDS = {
+  sSystemProxy: ['systemProxy', 'check'], sMitm: ['mitm', 'check'], sChromeOnly: ['chromeOnly', 'check'],
+  sFreeze: ['freezeOnKill', 'check'], sScope: ['scope', 'text'], sExclude: ['exclude', 'text'],
+  sShortcut: ['killShortcut', 'text'], sLimit: ['historyLimit', 'num'], sPort: ['port', 'num'],
 };
-$('btnReveal').onclick = () => call('revealCA');
+
+function fillSettingsForm() {
+  const S = st.settings;
+  for (const [id, [key, type]] of Object.entries(FIELDS)) {
+    if (type === 'check') $(id).checked = !!S[key];
+    else $(id).value = S[key] ?? '';
+  }
+  validateRegex();
+  updateSaveBar();
+}
+
+function formValues() {
+  const out = {};
+  for (const [id, [key, type]] of Object.entries(FIELDS)) {
+    if (type === 'check') out[key] = $(id).checked;
+    else if (type === 'num') out[key] = Number($(id).value);
+    else out[key] = $(id).value.trim();
+  }
+  out.historyLimit = Math.max(100, out.historyLimit || 5000);
+  out.port = out.port >= 1024 && out.port <= 65535 ? out.port : 8899;
+  return out;
+}
+
+function settingsDirty() {
+  const v = formValues();
+  return Object.keys(v).some((k) => v[k] !== st.settings[k]);
+}
+
+function validateRegex() {
+  let ok = true;
+  for (const id of ['sScope', 'sExclude']) {
+    const input = $(id);
+    let msg = '';
+    try { new RegExp(input.value); } catch (e) { msg = e.message.replace(/^Invalid regular expression: /, ''); ok = false; }
+    input.classList.toggle('invalid', !!msg);
+    input.parentElement.querySelector('.err-msg').textContent = msg;
+  }
+  return ok;
+}
+
+function updateSaveBar() {
+  const dirty = settingsDirty();
+  const valid = validateRegex();
+  $('btnSave').disabled = !dirty || !valid;
+  $('btnRevert').disabled = !dirty;
+  $('sInfo').textContent = !valid ? 'Fix the errors above' : dirty ? 'Unsaved changes' : 'No changes';
+  document.querySelector('.savebar').classList.toggle('dirty', dirty);
+}
+
+for (const id of Object.keys(FIELDS)) {
+  $(id).addEventListener('input', updateSaveBar);
+  $(id).addEventListener('change', updateSaveBar);
+}
 
 $('btnSave').onclick = async () => {
-  for (const id of ['sScope', 'sExclude']) {
-    try { new RegExp($(id).value); } catch { $('sInfo').textContent = 'Geçersiz regex'; return; }
-  }
-  await set({
-    systemProxy: $('sSystemProxy').checked, mitm: $('sMitm').checked, chromeOnly: $('sChromeOnly').checked,
-    freezeOnKill: $('sFreeze').checked, scope: $('sScope').value, exclude: $('sExclude').value,
-    killShortcut: $('sShortcut').value.trim(), historyLimit: Math.max(100, Number($('sLimit').value) || 5000),
-    port: Number($('sPort').value) || 8899,
-  });
-  $('sInfo').textContent = 'Kaydedildi';
-  setTimeout(() => { $('sInfo').textContent = ''; }, 1500);
+  if (!validateRegex()) return;
+  const portChanged = formValues().port !== st.settings.port;
+  await set(formValues());
+  fillSettingsForm();
+  toast(portChanged ? 'Saved. Restart the app to use the new port.' : 'Settings saved', 'ok');
 };
+$('btnRevert').onclick = fillSettingsForm;
 
-// ---------- klavye ----------
+async function trustCA() {
+  toast(IS_MAC ? 'Confirm the macOS password prompt…' : 'Confirm the Windows security prompt…');
+  try {
+    const ok = await call('trustCA');
+    toast(ok ? 'Certificate trusted. HTTPS is now decrypted.' : 'Certificate is still not trusted', ok ? 'ok' : 'error');
+  } catch (e) { toast(`Could not add certificate: ${e.message}`, 'error'); }
+}
+$('btnTrust').onclick = trustCA;
+$('btnReveal').onclick = () => call('revealCA');
+
+// ---------- resizable panes ----------
+
+for (const split of document.querySelectorAll('.split')) {
+  const gutter = [...split.children].find((c) => c.classList.contains('gutter'));
+  const first = gutter?.previousElementSibling;
+  if (!first) continue;
+  const horizontal = split.classList.contains('h');
+  const key = `split:${split.dataset.split}`;
+  const saved = Number(localStorage.getItem(key));
+  if (saved) first.style.flex = `0 0 ${saved}%`;
+
+  gutter.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const rect = split.getBoundingClientRect();
+    gutter.classList.add('dragging');
+    document.body.classList.add(horizontal ? 'resizing-h' : 'resizing-v');
+    let pct = 0;
+    const move = (ev) => {
+      const pos = horizontal ? (ev.clientX - rect.left) / rect.width : (ev.clientY - rect.top) / rect.height;
+      pct = Math.min(85, Math.max(15, pos * 100));
+      first.style.flex = `0 0 ${pct}%`;
+    };
+    const up = () => {
+      gutter.classList.remove('dragging');
+      document.body.classList.remove('resizing-h', 'resizing-v');
+      if (pct) localStorage.setItem(key, pct.toFixed(1));
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  gutter.addEventListener('dblclick', () => { first.style.flex = ''; localStorage.removeItem(key); });
+}
+
+// ---------- keyboard ----------
+
+const TABS = ['intercept', 'history', 'repeater', 'settings'];
 
 document.addEventListener('keydown', (e) => {
-  const active = document.querySelector('.tab.active').id;
+  const tab = activeTab();
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.code === 'KeyF' && active === 'proxy') { e.preventDefault(); forwardSel(); }
-  if (mod && e.code === 'KeyD' && active === 'proxy') { e.preventDefault(); dropSel(); }
-  if (mod && e.key === 'Enter' && active === 'repeater') { e.preventDefault(); sendRepeater(); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  if (mod && /^Digit[1-4]$/.test(e.code)) { e.preventDefault(); showTab(TABS[Number(e.code.slice(5)) - 1]); return; }
+  if (mod && e.code === 'KeyF' && tab === 'intercept') { e.preventDefault(); forwardSel(); }
+  else if (mod && e.code === 'KeyF' && tab === 'history') { e.preventDefault(); $('hFilter').focus(); $('hFilter').select(); }
+  else if (mod && e.code === 'KeyD' && tab === 'intercept') { e.preventDefault(); dropSel(); }
+  else if (mod && e.code === 'KeyR' && tab === 'history') { e.preventDefault(); $('btnHToRepeater').click(); }
+  else if (mod && e.key === 'Enter' && tab === 'repeater') { e.preventDefault(); sendRepeater(); }
+  else if (mod && e.code === 'KeyS' && tab === 'settings') { e.preventDefault(); if (!$('btnSave').disabled) $('btnSave').click(); }
+  else if (tab === 'history' && !typing && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); moveHistory(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Escape' && document.activeElement === $('hFilter')) {
+    $('hFilter').value = ''; refilter(); $('hFilter').blur();
+  }
 });
+
+// ---------- platform wording ----------
+
+if (!IS_MAC) {
+  for (const k of document.querySelectorAll('.toolbar kbd')) k.textContent = k.textContent.replace('⌘', 'Ctrl+').replace('↵', 'Enter');
+  $('btnReveal').textContent = 'Show in Explorer';
+  $('caDesc').textContent = 'To see HTTPS content, StopMyReq needs its local certificate in your trusted root store. '
+    + 'Windows will ask you to confirm. The kill switch works without it.';
+}
 
 init();

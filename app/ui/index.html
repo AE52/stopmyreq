@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
@@ -7,96 +7,236 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div class="brand">StopMyReq</div>
-    <button id="btnKill" class="kill" title="Global kısayol: Cmd+Shift+9">KILL SWITCH</button>
-    <button id="btnIntercept" class="toggle">Intercept: KAPALI</button>
-    <button id="btnCapture" class="toggle rec">Geçmiş: AÇIK</button>
-    <span id="status" class="status"></span>
-  </header>
-  <div id="banner" class="banner hidden"></div>
+  <aside class="sidebar">
+    <div class="drag-space"></div>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/><path d="M8 12h8" class="logo-bar"/></svg>
+      <span>StopMyReq</span>
+    </div>
 
-  <nav>
-    <button data-tab="proxy" class="active">Proxy <span id="qCount" class="pill"></span></button>
-    <button data-tab="history">HTTP History</button>
-    <button data-tab="repeater">Repeater</button>
-    <button data-tab="settings">Ayarlar</button>
-  </nav>
+    <nav>
+      <button data-tab="intercept" class="active">
+        <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-3a2 2 0 0 0-4 0"/></svg>
+        <span>Intercept</span><span id="qCount" class="badge hot"></span>
+      </button>
+      <button data-tab="history">
+        <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <span>History</span><span id="hCount" class="badge"></span>
+      </button>
+      <button data-tab="repeater">
+        <svg viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        <span>Repeater</span>
+      </button>
+      <button data-tab="settings">
+        <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <span>Settings</span><span id="sDot" class="dot-warn hidden"></span>
+      </button>
+    </nav>
 
-  <main>
-    <section id="proxy" class="tab active">
-      <div class="toolbar">
-        <button id="btnForward" class="primary" title="Cmd+F">Forward</button>
-        <button id="btnDrop" title="Cmd+D">Drop</button>
-        <button id="btnForwardAll">Hepsini Forward</button>
-        <button id="btnDropAll">Hepsini Drop</button>
-        <button id="btnQToRepeater">Repeater'a gönder</button>
-        <label><input type="checkbox" id="chkResponses"> Yanıtları da yakala</label>
-        <span id="qInfo" class="muted"></span>
-      </div>
-      <div class="split">
-        <div class="list"><table><thead><tr><th>#</th><th>Aşama</th><th>Method</th><th>Host</th><th>Yol</th></tr></thead><tbody id="qBody"></tbody></table></div>
-        <textarea id="qEditor" spellcheck="false" placeholder="Intercept açıkken yakalanan istek burada görünür. Düzenleyip Forward'a bas."></textarea>
-      </div>
-    </section>
+    <div class="health">
+      <div class="health-row"><span id="hlProxy" class="led"></span><span>Proxy</span><code id="hlPort"></code></div>
+      <div class="health-row"><span id="hlSys" class="led"></span><span>System proxy</span></div>
+      <div class="health-row"><span id="hlCa" class="led"></span><span>HTTPS decrypt</span></div>
+      <div class="health-row"><span class="led idle"></span><span>Connections</span><code id="hlConn">0</code></div>
+    </div>
+  </aside>
 
-    <section id="history" class="tab">
-      <div class="toolbar">
-        <input id="hFilter" placeholder="Filtre (URL / method / durum / süreç)">
-        <label><input type="checkbox" id="hHideStatic" checked> Statik dosyaları gizle</label>
-        <label><input type="checkbox" id="hFollow" checked> Sona kaydır</label>
-        <button id="btnClear">Temizle</button>
-        <button id="btnHToRepeater">Repeater'a gönder</button>
-        <span id="hInfo" class="muted"></span>
-      </div>
-      <div class="vsplit">
-        <div class="list" id="hList"><table><thead><tr><th>#</th><th>Method</th><th>Host</th><th>Yol</th><th>Durum</th><th>MIME</th><th>Boyut</th><th>Süre</th><th>Saat</th><th>Süreç</th></tr></thead><tbody id="hBody"></tbody></table></div>
-        <div class="pair">
-          <textarea id="hReq" readonly spellcheck="false"></textarea>
-          <textarea id="hRes" readonly spellcheck="false"></textarea>
+  <div class="app">
+    <header class="topbar">
+      <button id="btnKill" class="kill">
+        <span class="kill-icon"></span>
+        <span class="kill-text">
+          <strong id="killLabel">Kill switch</strong>
+          <small id="killHint">Stop all Chrome requests</small>
+        </span>
+        <kbd id="killKey"></kbd>
+      </button>
+
+      <label class="switch" title="Hold requests until you forward or drop them">
+        <input type="checkbox" id="tglIntercept"><span class="track"></span><span>Intercept</span>
+      </label>
+      <label class="switch" title="Record requests in History">
+        <input type="checkbox" id="tglCapture"><span class="track"></span><span>Record</span>
+      </label>
+
+      <div class="topbar-spacer"></div>
+      <span id="frozenInfo" class="chip danger hidden"></span>
+    </header>
+
+    <div id="killBar" class="killbar hidden">
+      All Chrome traffic is blocked. Open requests were closed.
+      <button id="btnRelease" class="ghost-light">Release</button>
+    </div>
+    <div id="banner" class="banner hidden"><span id="bannerText"></span><button id="bannerAction" class="small"></button></div>
+
+    <main>
+      <!-- Intercept -->
+      <section id="intercept" class="tab active">
+        <div class="toolbar">
+          <button id="btnForward" class="primary">Forward <kbd>⌘F</kbd></button>
+          <button id="btnDrop">Drop <kbd>⌘D</kbd></button>
+          <div class="sep"></div>
+          <button id="btnForwardAll">Forward all</button>
+          <button id="btnDropAll">Drop all</button>
+          <div class="sep"></div>
+          <button id="btnQToRepeater">Send to Repeater</button>
+          <div class="toolbar-spacer"></div>
+          <label class="check"><input type="checkbox" id="chkResponses"> Intercept responses too</label>
         </div>
-      </div>
-    </section>
 
-    <section id="repeater" class="tab">
-      <div class="toolbar">
-        <button id="btnSend" class="primary" title="Cmd+Enter">Gönder</button>
-        <select id="rScheme"><option value="https:">https</option><option value="http:">http</option></select>
-        <label><input type="checkbox" id="rFollow"> Yönlendirmeleri izle</label>
-        <span id="rInfo" class="muted"></span>
-      </div>
-      <div class="pair tall">
-        <textarea id="rReq" spellcheck="false">GET / HTTP/1.1
+        <div class="split h" data-split="intercept">
+          <div class="pane list-pane">
+            <div id="qList" class="qlist"></div>
+            <div id="qEmpty" class="empty">
+              <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-3a2 2 0 0 0-4 0"/></svg>
+              <h4 id="qEmptyTitle">Intercept is off</h4>
+              <p id="qEmptyText">Turn it on to hold Chrome requests here before they are sent.</p>
+              <button id="qEmptyBtn" class="primary">Turn on intercept</button>
+            </div>
+          </div>
+          <div class="gutter"></div>
+          <div class="pane">
+            <div class="pane-head"><span id="qTitle" class="muted">No request selected</span><span id="qEdited" class="chip hidden">edited</span></div>
+            <textarea id="qEditor" class="code" spellcheck="false" placeholder="Pick a request on the left. You can edit it before you forward it."></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- History -->
+      <section id="history" class="tab">
+        <div class="toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input id="hFilter" placeholder="Filter by URL, method, status or process">
+            <button id="hFilterClear" class="icon-btn hidden" title="Clear filter">×</button>
+          </div>
+          <div class="segmented" id="hStatus">
+            <button data-s="" class="on">All</button>
+            <button data-s="2">2xx</button>
+            <button data-s="3">3xx</button>
+            <button data-s="4">4xx</button>
+            <button data-s="5">5xx</button>
+            <button data-s="err">Errors</button>
+          </div>
+          <label class="check"><input type="checkbox" id="hHideStatic" checked> Hide static files</label>
+          <label class="check"><input type="checkbox" id="hFollow" checked> Auto-scroll</label>
+          <div class="toolbar-spacer"></div>
+          <span id="hInfo" class="muted"></span>
+          <button id="btnHToRepeater">Send to Repeater</button>
+          <button id="btnClear" class="danger-ghost">Clear</button>
+        </div>
+
+        <div class="split v" data-split="history">
+          <div class="pane table-pane" id="hList">
+            <table>
+              <thead><tr><th class="c-id">#</th><th class="c-m">Method</th><th class="c-host">Host</th><th>Path</th><th class="c-s">Status</th><th class="c-mime">Type</th><th class="c-n">Size</th><th class="c-n">Time</th><th class="c-t">At</th><th class="c-p">Process</th></tr></thead>
+              <tbody id="hBody"></tbody>
+            </table>
+            <div id="hEmpty" class="empty">
+              <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <h4>No requests yet</h4>
+              <p>Use Chrome as usual. Requests will show up here.</p>
+            </div>
+          </div>
+          <div class="gutter"></div>
+          <div class="split h inner" data-split="history-detail">
+            <div class="pane">
+              <div class="pane-head"><span>Request</span><button class="icon-btn copy" data-copy="hReq" title="Copy">Copy</button></div>
+              <pre id="hReq" class="code view"></pre>
+            </div>
+            <div class="gutter"></div>
+            <div class="pane">
+              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
+              <pre id="hRes" class="code view"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Repeater -->
+      <section id="repeater" class="tab">
+        <div class="toolbar">
+          <button id="btnSend" class="primary">Send <kbd>⌘↵</kbd></button>
+          <div class="segmented" id="rScheme">
+            <button data-v="https:" class="on">HTTPS</button>
+            <button data-v="http:">HTTP</button>
+          </div>
+          <label class="check"><input type="checkbox" id="rFollow"> Follow redirects</label>
+          <div class="toolbar-spacer"></div>
+          <span id="rStatus" class="pill hidden"></span>
+          <span id="rInfo" class="muted"></span>
+        </div>
+        <div class="split h" data-split="repeater">
+          <div class="pane">
+            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span></div>
+            <textarea id="rReq" class="code" spellcheck="false">GET / HTTP/1.1
 Host: example.com
 Accept: */*
 
 </textarea>
-        <textarea id="rRes" readonly spellcheck="false"></textarea>
-      </div>
-    </section>
+          </div>
+          <div class="gutter"></div>
+          <div class="pane">
+            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button></div>
+            <pre id="rRes" class="code view"><span class="placeholder">Press Send to see the response.</span></pre>
+          </div>
+        </div>
+      </section>
 
-    <section id="settings" class="tab">
-      <div class="form">
-        <h3>HTTPS sertifikası</h3>
-        <div class="row"><span id="caState"></span>
-          <button id="btnTrust">CA'yı anahtar zincirine ekle ve güven</button>
-          <button id="btnReveal">CA dosyasını göster</button></div>
+      <!-- Settings -->
+      <section id="settings" class="tab">
+        <div class="settings">
+          <div class="card">
+            <div class="card-head">
+              <h3>HTTPS certificate</h3>
+              <span id="caState" class="chip"></span>
+            </div>
+            <p class="desc" id="caDesc">To see HTTPS content, StopMyReq needs its local certificate to be trusted in your keychain. macOS will ask for your password. The kill switch works without it.</p>
+            <div class="row">
+              <button id="btnTrust" class="primary">Trust certificate</button>
+              <button id="btnReveal">Show in Finder</button>
+            </div>
+          </div>
 
-        <h3>Davranış</h3>
-        <label class="check"><input type="checkbox" id="sSystemProxy"> macOS sistem proxy'sini StopMyReq'e çevir (açık Chrome'lar anında geçer)</label>
-        <label class="check"><input type="checkbox" id="sMitm"> HTTPS içeriğini çöz (MITM)</label>
-        <label class="check"><input type="checkbox" id="sChromeOnly"> Sadece Chrome'u hedefle (diğer uygulamalar dokunulmadan geçer)</label>
-        <label class="check"><input type="checkbox" id="sFreeze"> Kill switch'te Chrome ağ sürecini de dondur (açık WebSocket'ler dahil her şey durur)</label>
+          <div class="card">
+            <h3>Behaviour</h3>
+            <label class="opt"><input type="checkbox" id="sSystemProxy"><span class="track"></span>
+              <span><b>Use as system proxy</b><small>Open Chrome windows switch over right away. Old settings are restored on quit.</small></span></label>
+            <label class="opt"><input type="checkbox" id="sMitm"><span class="track"></span>
+              <span><b>Decrypt HTTPS</b><small>Needs the trusted certificate above. Off means only host names are shown.</small></span></label>
+            <label class="opt"><input type="checkbox" id="sChromeOnly"><span class="track"></span>
+              <span><b>Chrome only</b><small>Traffic from other apps passes through untouched.</small></span></label>
+            <label class="opt"><input type="checkbox" id="sFreeze"><span class="track"></span>
+              <span><b>Pause Chrome's network process on kill</b><small>Also stops connections that were open before the app started, like WebSockets.</small></span></label>
+          </div>
 
-        <label>Intercept kapsamı (regex, boş = her şey)<input id="sScope" placeholder="ör. api\.example\.com"></label>
-        <label>Intercept dışı (regex)<input id="sExclude"></label>
-        <label>Kill switch global kısayolu<input id="sShortcut" placeholder="CommandOrControl+Shift+9"></label>
-        <label>Geçmiş limiti<input id="sLimit" type="number" min="100" step="100"></label>
-        <label>Proxy portu (yeniden başlatınca geçerli)<input id="sPort" type="number" min="1024" max="65535"></label>
-        <div class="row"><button id="btnSave" class="primary">Kaydet</button><span id="sInfo" class="muted"></span></div>
-      </div>
-    </section>
-  </main>
+          <div class="card">
+            <h3>Intercept rules</h3>
+            <label class="field"><span>Only intercept URLs matching <small>regex, empty means everything</small></span>
+              <input id="sScope" placeholder="e.g. api\.example\.com" spellcheck="false"><em class="err-msg"></em></label>
+            <label class="field"><span>Never intercept URLs matching <small>regex</small></span>
+              <input id="sExclude" spellcheck="false"><em class="err-msg"></em></label>
+          </div>
+
+          <div class="card">
+            <h3>General</h3>
+            <div class="grid2">
+              <label class="field"><span>Kill switch shortcut</span><input id="sShortcut" placeholder="CommandOrControl+Shift+9" spellcheck="false"></label>
+              <label class="field"><span>History limit</span><input id="sLimit" type="number" min="100" step="100"></label>
+              <label class="field"><span>Proxy port <small>applies after restart</small></span><input id="sPort" type="number" min="1024" max="65535"></label>
+            </div>
+          </div>
+        </div>
+        <div class="savebar">
+          <span id="sInfo" class="muted">No changes</span>
+          <button id="btnRevert">Revert</button>
+          <button id="btnSave" class="primary" disabled>Save changes</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
 </body>
 </html>
