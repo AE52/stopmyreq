@@ -1,17 +1,19 @@
-// StopMyReq — Electron ana süreci.
-const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, shell, dialog } = require('electron');
+// StopMyReq: Electron main process.
+const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, nativeTheme, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
 const { SystemProxy, freezeChrome, chromeNetworkPids } = require('./system');
 
+const isMac = process.platform === 'darwin';
+
 const DEFAULTS = {
   port: 8899,
-  systemProxy: true,   // macOS sistem proxy'sini bu uygulamaya çevir
-  mitm: true,          // HTTPS içeriğini çöz (CA güvenilirse)
-  chromeOnly: true,    // sadece Chrome trafiğini durdur/yakala, diğer uygulamalar dokunulmadan geçer
-  freezeOnKill: true,  // kill switch'te Chrome ağ sürecini de dondur (SIGSTOP)
+  systemProxy: true,   // point the OS proxy settings at this app
+  mitm: true,          // decrypt HTTPS (if the CA is trusted)
+  chromeOnly: true,    // only stop/capture Chrome, other apps pass through untouched
+  freezeOnKill: true,  // also pause Chrome's network process on kill
   capture: true,
   intercept: false,
   interceptResponses: false,
@@ -22,6 +24,8 @@ const DEFAULTS = {
   killShortcut: 'CommandOrControl+Shift+9',
 };
 const PERSIST_SKIP = new Set(['kill', 'intercept']);
+
+const ICON = path.join(__dirname, 'assets', 'icon.png');
 
 let win, tray, proxy, ca, sysProxy;
 let S;
@@ -87,23 +91,24 @@ function registerShortcut() {
   if (!S.killShortcut) return;
   try {
     if (!globalShortcut.register(S.killShortcut, () => setSettings({ kill: !S.kill }))) {
-      console.warn('Kısayol kaydedilemedi:', S.killShortcut);
+      console.warn('Could not register shortcut:', S.killShortcut);
     }
-  } catch (e) { console.warn('Kısayol hatası:', e.message); }
+  } catch (e) { console.warn('Shortcut error:', e.message); }
 }
 
-// ---------- tepsi (menü çubuğu) ----------
+// ---------- tray / menu bar ----------
 
 function updateTray() {
   if (!tray) return;
-  tray.setTitle(S.kill ? '⛔ STOP' : S.intercept ? `✋ ${proxy.queue.size || 'INT'}` : '● SMR');
+  if (isMac) tray.setTitle(S.kill ? '⛔ STOP' : S.intercept ? `✋ ${proxy.queue.size || 'INT'}` : '● SMR');
+  tray.setToolTip(S.kill ? 'StopMyReq: stopped' : S.intercept ? `StopMyReq: intercepting (${proxy.queue.size})` : 'StopMyReq');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: S.kill ? 'Serbest bırak (Kill switch kapat)' : 'KILL SWITCH — her şeyi durdur', accelerator: S.killShortcut, click: () => setSettings({ kill: !S.kill }) },
+    { label: S.kill ? 'Release (turn off kill switch)' : 'Kill switch: stop everything', accelerator: S.killShortcut, click: () => setSettings({ kill: !S.kill }) },
     { label: 'Intercept', type: 'checkbox', checked: S.intercept, click: () => setSettings({ intercept: !S.intercept }) },
-    { label: 'Sistem proxy\'si', type: 'checkbox', checked: S.systemProxy, click: () => setSettings({ systemProxy: !S.systemProxy }) },
+    { label: 'System proxy', type: 'checkbox', checked: S.systemProxy, click: () => setSettings({ systemProxy: !S.systemProxy }) },
     { type: 'separator' },
-    { label: 'Pencereyi göster', click: showWindow },
-    { label: 'Çıkış', role: 'quit' },
+    { label: 'Show window', click: showWindow },
+    { label: 'Quit', role: 'quit' },
   ]));
 }
 
@@ -114,12 +119,15 @@ function showWindow() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1400, height: 880, minWidth: 900, minHeight: 600, title: 'StopMyReq', backgroundColor: '#1e1f22',
+    width: 1400, height: 880, minWidth: 1000, minHeight: 620, title: 'StopMyReq', backgroundColor: '#141518',
+    icon: isMac ? undefined : ICON,
+    ...(isMac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  if (!isMac) win.removeMenu();
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.on('close', (e) => {
-    if (!quitting && process.platform === 'darwin') { e.preventDefault(); win.hide(); }
+    if (!quitting && isMac) { e.preventDefault(); win.hide(); }
   });
 }
 
@@ -148,11 +156,11 @@ async function handle(msg) {
       return proxy.caTrusted;
     case 'revealCA': return shell.showItemInFolder(ca.certPath);
     case 'chromeInfo': return chromeNetworkPids();
-    default: throw new Error(`Bilinmeyen komut: ${msg.cmd}`);
+    default: throw new Error(`Unknown command: ${msg.cmd}`);
   }
 }
 
-// ---------- yaşam döngüsü ----------
+// ---------- lifecycle ----------
 
 async function cleanup() {
   try { await freezeChrome(false); } catch {}
@@ -164,11 +172,11 @@ app.whenReady().then(async () => {
   const dir = app.getPath('userData');
   settingsFile = path.join(dir, 'settings.json');
   S = loadSettings();
-  if (process.env.SMR_NO_SYSPROXY) S.systemProxy = false; // test/geliştirme: sistem ayarlarına dokunma
+  if (process.env.SMR_NO_SYSPROXY) S.systemProxy = false; // testing: leave OS settings alone
   sysProxy = new SystemProxy(path.join(dir, 'saved-proxy.json'));
   sysProxy.ourPort = S.port;
   await sysProxy.recover();
-  await freezeChrome(false); // önceki çalıştırmadan donmuş kalan olursa çöz
+  await freezeChrome(false); // in case the last run left Chrome paused
 
   ca = new CertAuthority(path.join(dir, 'ca'));
   proxy = new InterceptProxy({ ca, settings: S });
@@ -181,18 +189,20 @@ app.whenReady().then(async () => {
   try {
     await proxy.start(S.port);
   } catch (e) {
-    dialog.showErrorBox('StopMyReq', `Proxy ${S.port} portunda açılamadı: ${e.message}`);
+    dialog.showErrorBox('StopMyReq', `Could not start the proxy on port ${S.port}: ${e.message}`);
     app.exit(1);
     return;
   }
   if (S.systemProxy) {
     try { await sysProxy.enable(S.port); }
-    catch (e) { dialog.showErrorBox('StopMyReq', `Sistem proxy'si ayarlanamadı:\n${e.message}`); }
+    catch (e) { dialog.showErrorBox('StopMyReq', `Could not set the system proxy:\n${e.message}`); }
   }
 
   ipcMain.handle('cmd', async (_e, msg) => handle(msg));
-  tray = new Tray(nativeImage.createEmpty());
+  nativeTheme.themeSource = 'dark';
+  tray = new Tray(isMac ? nativeImage.createEmpty() : nativeImage.createFromPath(ICON));
   tray.setToolTip('StopMyReq');
+  if (!isMac) tray.on('click', showWindow);
   registerShortcut();
   createWindow();
   updateTray();

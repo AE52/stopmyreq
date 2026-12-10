@@ -1,0 +1,137 @@
+// Windows integration: system proxy (registry), which process a connection comes from,
+// pausing Chrome's network process.
+const fs = require('fs');
+const { execFile } = require('child_process');
+
+const run = (cmd, args, timeout = 15000) => new Promise((resolve) => {
+  execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+    (err, stdout, stderr) => resolve({ err, stdout: String(stdout), stderr: String(stderr) }));
+});
+const ps = (script) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
+const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+// ---------- system proxy ----------
+
+const KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+const FIELDS = ['ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL'];
+
+// Let running apps know the settings changed (Chrome also watches the registry)
+const REFRESH = `
+Add-Type -Namespace SMR -Name Inet -MemberDefinition '[DllImport("wininet.dll")] public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);' | Out-Null
+[SMR.Inet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
+[SMR.Inet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null`;
+
+async function readSettings() {
+  const { stdout, err } = await ps(`$p = Get-ItemProperty -Path ${q(KEY)}
+[pscustomobject]@{ ${FIELDS.map((f) => `${f} = $p.${f}`).join('; ')} } | ConvertTo-Json -Compress`);
+  if (err) throw new Error(`Could not read proxy settings: ${err.message}`);
+  return JSON.parse(stdout);
+}
+
+function writeScript(values) {
+  const lines = [];
+  for (const f of FIELDS) {
+    const v = values[f];
+    if (v == null || v === '') lines.push(`Remove-ItemProperty -Path ${q(KEY)} -Name ${f} -ErrorAction SilentlyContinue`);
+    else if (f === 'ProxyEnable') lines.push(`Set-ItemProperty -Path ${q(KEY)} -Name ProxyEnable -Value ${Number(v) ? 1 : 0} -Type DWord`);
+    else lines.push(`Set-ItemProperty -Path ${q(KEY)} -Name ${f} -Value ${q(v)}`);
+  }
+  return lines.join('\n') + REFRESH;
+}
+
+class SystemProxy {
+  constructor(stateFile) {
+    this.stateFile = stateFile;
+    this.enabled = false;
+  }
+
+  // If the last run crashed, put the saved settings back
+  async recover() {
+    if (fs.existsSync(this.stateFile)) await this.restore();
+  }
+
+  async enable(port) {
+    if (!fs.existsSync(this.stateFile)) fs.writeFileSync(this.stateFile, JSON.stringify(await readSettings()));
+    const r = await ps(writeScript({ ProxyEnable: 1, ProxyServer: `127.0.0.1:${port}`, ProxyOverride: '<local>', AutoConfigURL: null }));
+    if (r.err) throw new Error((r.stderr || r.err.message).trim());
+    this.enabled = true;
+  }
+
+  async restore() {
+    if (!fs.existsSync(this.stateFile)) { this.enabled = false; return; }
+    const saved = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+    if (saved.ProxyServer === `127.0.0.1:${this.ourPort}`) { saved.ProxyEnable = 0; saved.ProxyServer = null; }
+    await ps(writeScript(saved));
+    fs.rmSync(this.stateFile, { force: true });
+    this.enabled = false;
+  }
+}
+
+// ---------- client port -> process ----------
+
+const procCache = new Map(); // pid -> { pid, name, isChrome }
+let pending = new Map();     // port -> [resolve]
+let timer = null;
+
+// Looks up many ports with a single netstat call
+async function flush() {
+  timer = null;
+  const batch = pending;
+  pending = new Map();
+  const { stdout } = await run('netstat', ['-ano', '-p', 'tcp']);
+  const pids = new Map();
+  for (const line of stdout.split('\n')) {
+    const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+ESTABLISHED\s+(\d+)$/i);
+    if (m && batch.has(Number(m[1])) && Number(m[2]) !== process.pid) pids.set(Number(m[1]), Number(m[2]));
+  }
+  const unknown = [...new Set(pids.values())].filter((p) => !procCache.has(p));
+  if (unknown.length) {
+    const r = await run('tasklist', ['/FO', 'CSV', '/NH']);
+    for (const line of r.stdout.split('\n')) {
+      const m = line.match(/^"([^"]+)","(\d+)"/);
+      if (!m) continue;
+      const pid = Number(m[2]);
+      if (!unknown.includes(pid)) continue;
+      const name = m[1].replace(/\.exe$/i, '');
+      procCache.set(pid, { pid, name, isChrome: /^(chrome|chromium)$/i.test(name) });
+    }
+    while (procCache.size > 500) procCache.delete(procCache.keys().next().value);
+  }
+  for (const [port, waiters] of batch) {
+    const info = procCache.get(pids.get(port)) || null;
+    for (const w of waiters) w(info);
+  }
+}
+
+function processForPort(clientPort) {
+  return new Promise((resolve) => {
+    if (!pending.has(clientPort)) pending.set(clientPort, []);
+    pending.get(clientPort).push(resolve);
+    if (!timer) timer = setTimeout(() => flush().catch(() => {
+      for (const ws of pending.values()) for (const w of ws) w(null);
+      pending = new Map();
+    }), 25);
+  });
+}
+
+// ---------- pausing Chrome's network process ----------
+
+const NT = `Add-Type -Namespace SMR -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);' | Out-Null`;
+const FIND = `$ids = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*network.mojom.NetworkService*' } | ForEach-Object { $_.ProcessId })`;
+
+async function chromeNetworkPids() {
+  const { stdout } = await ps(`${FIND}\n$ids -join ','`);
+  return stdout.trim().split(',').filter(Boolean).map((p) => ({ pid: Number(p), stopped: false }));
+}
+
+async function freezeChrome(freeze) {
+  // Suspend counts stack on Windows, so resume a few times to be sure
+  const action = freeze ? '[SMR.Nt]::NtSuspendProcess($p.Handle) | Out-Null' : '1..5 | ForEach-Object { [SMR.Nt]::NtResumeProcess($p.Handle) | Out-Null }';
+  const { stdout } = await ps(`${NT}
+${FIND}
+foreach ($id in $ids) { try { $p = [Diagnostics.Process]::GetProcessById($id); ${action} } catch {} }
+$ids.Count`);
+  return Number(stdout.trim()) || 0;
+}
+
+module.exports = { SystemProxy, processForPort, chromeNetworkPids, freezeChrome };

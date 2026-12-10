@@ -1,4 +1,4 @@
-// Kök sertifika (CA) üretimi ve host başına anlık sertifika imzalama.
+// Root CA generation and per-host certificates signed on the fly.
 const fs = require('fs');
 const path = require('path');
 const tls = require('tls');
@@ -30,7 +30,7 @@ class CertAuthority {
     } else {
       this.generate();
     }
-    // Yaprak sertifikalar için tek anahtar çifti (üretimi hızlı tutar)
+    // One key pair for all leaf certificates (keeps it fast)
     this.leafKeys = genKeys();
     this.leafKeyPem = forge.pki.privateKeyToPem(this.leafKeys.privateKey);
   }
@@ -80,15 +80,32 @@ class CertAuthority {
     return ctx;
   }
 
-  // macOS anahtar zincirinde güvenilir mi?
+  // SHA-1 thumbprint, as Windows shows it in the certificate store
+  thumbprint() {
+    return new crypto.X509Certificate(fs.readFileSync(this.certPath)).fingerprint.replace(/:/g, '');
+  }
+
+  // Is the CA trusted by the OS (keychain on macOS, certificate store on Windows)?
   isTrusted() {
     return new Promise((resolve) => {
+      if (process.platform === 'win32') {
+        const script = `[bool](Get-ChildItem Cert:\\CurrentUser\\Root, Cert:\\LocalMachine\\Root | Where-Object Thumbprint -eq '${this.thumbprint()}')`;
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true },
+          (err, stdout) => resolve(!err && /True/.test(String(stdout))));
+        return;
+      }
       execFile('security', ['verify-cert', '-c', this.certPath, '-p', 'ssl', '-L', '-q'], (err) => resolve(!err));
     });
   }
 
-  // Kullanıcı anahtar zincirine ekler ve güvenir (macOS parola penceresi açar)
+  // Adds the CA to the user's trusted roots. The OS asks the user to confirm.
   trust() {
+    if (process.platform === 'win32') {
+      return new Promise((resolve, reject) => {
+        execFile('certutil', ['-user', '-addstore', 'Root', this.certPath], { windowsHide: true },
+          (err, stdout) => (err ? reject(new Error(String(stdout).trim() || err.message)) : resolve()));
+      });
+    }
     const keychain = path.join(require('os').homedir(), 'Library/Keychains/login.keychain-db');
     return new Promise((resolve, reject) => {
       execFile('security', ['add-trusted-cert', '-r', 'trustRoot', '-p', 'ssl', '-k', keychain, this.certPath],
