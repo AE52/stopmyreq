@@ -1,4 +1,4 @@
-// Burp benzeri MITM proxy: intercept, kill switch, HTTP geçmişi, repeater.
+// MITM proxy: intercept, kill switch, HTTP history, repeater.
 const http = require('http');
 const https = require('https');
 const net = require('net');
@@ -50,7 +50,7 @@ class InterceptProxy extends EventEmitter {
     this.caTrusted = false;
     this.queue = new Map();
     this.history = new Map();
-    this.portProc = new Map();     // istemci portu -> Promise<süreç bilgisi>
+    this.portProc = new Map();     // client port -> Promise<process info>
     this.clientSockets = new Set();
     this.upstreams = new Set();
     this.seq = 0;
@@ -59,7 +59,7 @@ class InterceptProxy extends EventEmitter {
     this.timer = null;
   }
 
-  // ---------- başlatma ----------
+  // ---------- start ----------
 
   start(port) {
     this.server = http.createServer();
@@ -98,7 +98,7 @@ class InterceptProxy extends EventEmitter {
     sock.on('error', () => {});
   }
 
-  // Bu bağlantı hedef (Chrome) mi? Süreç bulunamazsa güvenli tarafta kal: hedef say.
+  // Is this connection from the target (Chrome)? If the process is unknown, play safe and treat it as a target.
   async isTarget(port) {
     if (!this.S.chromeOnly) return { target: true, proc: null };
     const proc = await (this.portProc.get(port) || Promise.resolve(null));
@@ -109,7 +109,7 @@ class InterceptProxy extends EventEmitter {
     try {
       if (this.S.scope && !new RegExp(this.S.scope, 'i').test(url)) return false;
       if (this.S.exclude && new RegExp(this.S.exclude, 'i').test(url)) return false;
-    } catch { /* geçersiz regex */ }
+    } catch { /* invalid regex */ }
     return true;
   }
 
@@ -126,7 +126,7 @@ class InterceptProxy extends EventEmitter {
     await Promise.all(jobs);
   }
 
-  // ---------- CONNECT (HTTPS / WSS tünelleri) ----------
+  // ---------- CONNECT (HTTPS / WSS tunnels) ----------
 
   async onConnect(req, sock, head) {
     const [host, portStr] = req.url.split(/:(?=\d+$)/);
@@ -147,14 +147,14 @@ class InterceptProxy extends EventEmitter {
       return;
     }
 
-    // Kör tünel (MITM yok): sadece host görünür
+    // Blind tunnel (no MITM): only the host is visible
     const entry = target && this.S.capture
       ? this.addHistory({ method: 'CONNECT', url: `https://${req.url}/`, kind: 'tunnel', proc }) : null;
     const up = net.connect(port, host, () => {
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head?.length) up.write(head);
       sock.pipe(up).pipe(sock);
-      if (entry) this.patchHistory(entry, { status: 200, statusText: 'tünel' });
+      if (entry) this.patchHistory(entry, { status: 200, statusText: 'tunnel' });
     });
     up.target = target;
     this.upstreams.add(up);
@@ -194,10 +194,10 @@ class InterceptProxy extends EventEmitter {
     sock.on('close', () => up.destroy());
   }
 
-  // ---------- HTTP istekleri ----------
+  // ---------- HTTP requests ----------
 
   async onRequest(req, res, scheme) {
-    // Proxy'nin kendisine gelen doğrudan istek (ör. http://127.0.0.1:8899/ca.pem)
+    // Direct request to the proxy itself (e.g. http://127.0.0.1:8899/ca.pem)
     if (scheme === 'http:' && !/^https?:\/\//i.test(req.url)) return this.serveLocal(req, res);
 
     const url = scheme === 'http:' ? req.url : `https://${req.headers.host}${req.url}`;
@@ -207,7 +207,7 @@ class InterceptProxy extends EventEmitter {
     if (target && this.S.kill) {
       if (this.S.capture) this.addHistory({ method: req.method, url, proc, error: 'KILL SWITCH' }, true);
       res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
-      return res.end('StopMyReq: KILL SWITCH açık — istek durduruldu.');
+      return res.end('StopMyReq: kill switch is on, request blocked.');
     }
 
     let body;
@@ -218,13 +218,13 @@ class InterceptProxy extends EventEmitter {
     const entry = target && this.S.capture
       ? this.addHistory({ method, url, proc, reqHeaders: headers, reqBody: body }) : null;
 
-    // Intercept (istek aşaması)
+    // Intercept (request stage)
     const intercepted = target && this.S.intercept && this.inScope(url);
     if (intercepted) {
       const raw = R.buildRawRequest({ method, url, headers, body: R.bodyForDisplay(body, headers) });
       const d = await this.enqueue({ stage: 'request', method, url, raw, proc, entry });
       if (d.action === 'drop') {
-        if (entry) this.patchHistory(entry, { error: 'Drop edildi', done: true });
+        if (entry) this.patchHistory(entry, { error: 'Dropped', done: true });
         return req.socket.destroy();
       }
       if (d.raw != null && d.raw !== raw) {
@@ -234,9 +234,9 @@ class InterceptProxy extends EventEmitter {
           body = p.body === R.BINARY_PLACEHOLDER ? body : Buffer.from(p.body, 'utf8');
           if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, reqBody: body, edited: true });
         } catch (e) {
-          if (entry) this.patchHistory(entry, { error: `Düzenleme hatası: ${e.message}`, done: true });
+          if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}`, done: true });
           res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-          return res.end(`StopMyReq: düzenlenen istek ayrıştırılamadı: ${e.message}`);
+          return res.end(`StopMyReq: could not parse the edited request: ${e.message}`);
         }
       }
       if (this.S.kill) return req.socket.destroy();
@@ -271,14 +271,14 @@ class InterceptProxy extends EventEmitter {
       const resHeaders = R.pairsFromRaw(ur.rawHeaders);
       if (entry) this.patchHistory(entry, { status: ur.statusCode, statusText: ur.statusMessage, resHeaders, ms: Date.now() - t0 });
 
-      // Intercept (yanıt aşaması): tamamını tamponla
+      // Intercept (response stage): buffer the whole body
       if (intercepted && this.S.intercept && this.S.interceptResponses && !this.S.kill) {
         let rbody;
         try { rbody = await collect(ur); } catch (e) { return res.destroy(); }
         const raw = R.buildRawResponse({ status: ur.statusCode, statusText: ur.statusMessage,
           headers: resHeaders.filter(([k]) => !HOP.has(k.toLowerCase())), body: R.bodyForDisplay(rbody, resHeaders) });
         const d = await this.enqueue({ stage: 'response', method, url, raw, status: ur.statusCode, entry });
-        if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Yanıt drop edildi', done: true }); return res.destroy(); }
+        if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Response dropped', done: true }); return res.destroy(); }
         let status = ur.statusCode, statusText = ur.statusMessage, outHeaders = resHeaders, outBody = rbody;
         if (d.raw != null && d.raw !== raw) {
           try {
@@ -292,7 +292,7 @@ class InterceptProxy extends EventEmitter {
               outBody = Buffer.from(p.body, 'utf8');
               outHeaders = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
             }
-          } catch (e) { res.writeHead(502); return res.end(`StopMyReq: yanıt ayrıştırılamadı: ${e.message}`); }
+          } catch (e) { res.writeHead(502); return res.end(`StopMyReq: could not parse the edited response: ${e.message}`); }
           if (entry) this.patchHistory(entry, { status, statusText, resHeaders: outHeaders, edited: true });
         }
         if (entry) this.patchHistory(entry, { resBody: outBody.subarray(0, MAX_STORE), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
@@ -302,7 +302,7 @@ class InterceptProxy extends EventEmitter {
         return res.end(outBody);
       }
 
-      // Akış halinde ilet, geçmiş için ilk 2 MB'ı sakla
+      // Stream it through, keep the first 2 MB for history
       const h = resHeaders.filter(([k]) => !HOP.has(k.toLowerCase()));
       try { res.writeHead(ur.statusCode, ur.statusMessage, flatPairs(h)); } catch { return res.destroy(); }
       const chunks = [];
@@ -331,10 +331,10 @@ class InterceptProxy extends EventEmitter {
       return res.end(require('fs').readFileSync(this.ca.certPath));
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end('<h1>StopMyReq proxy</h1><p><a href="/ca.pem">CA sertifikası</a></p>');
+    res.end('<h1>StopMyReq proxy</h1><p><a href="/ca.pem">CA certificate</a></p>');
   }
 
-  // ---------- intercept kuyruğu ----------
+  // ---------- intercept queue ----------
 
   enqueue({ stage, method, url, raw, proc, status, entry }) {
     return new Promise((resolve) => {
@@ -361,7 +361,7 @@ class InterceptProxy extends EventEmitter {
     return true;
   }
 
-  // ---------- geçmiş ----------
+  // ---------- history ----------
 
   addHistory(fields, done = false) {
     const id = ++this.histSeq;
@@ -404,16 +404,16 @@ class InterceptProxy extends EventEmitter {
 
   detail(id) {
     const e = this.history.get(id);
-    if (!e) throw new Error('Kayıt bulunamadı');
+    if (!e) throw new Error('Entry not found');
     const request = R.buildRawRequest({ method: e.method, url: e.url, headers: e.reqHeaders,
       body: R.bodyForDisplay(e.reqBody, e.reqHeaders) });
     let response;
     if (e.status != null && e.kind === 'http') {
       response = R.buildRawResponse({ status: e.status, statusText: e.statusText, headers: e.resHeaders,
-        body: e.done ? R.bodyForDisplay(e.resBody, e.resHeaders, e.resTruncated) : '[yükleniyor...]' });
-    } else if (e.error) response = `[hata] ${e.error}`;
-    else if (e.kind !== 'http') response = `[${e.kind}] ${e.status ? `${e.status} ${e.statusText}` : 'bağlanıyor'}`;
-    else response = '[yanıt bekleniyor]';
+        body: e.done ? R.bodyForDisplay(e.resBody, e.resHeaders, e.resTruncated) : '[loading...]' });
+    } else if (e.error) response = `[error] ${e.error}`;
+    else if (e.kind !== 'http') response = `[${e.kind}] ${e.status ? `${e.status} ${e.statusText}` : 'connecting'}`;
+    else response = '[waiting for response]';
     return { request, response, url: e.url, kind: e.kind };
   }
 
@@ -447,7 +447,7 @@ class InterceptProxy extends EventEmitter {
         body: R.bodyForDisplay(r.body, r.headers) });
       return { raw: (notes.length ? notes.join('\n') + '\n' : '') + text, ms: Date.now() - t0, size: r.body.length };
     }
-    throw new Error('Çok fazla yönlendirme');
+    throw new Error('Too many redirects');
   }
 
   oneShot(method, url, headers, body) {
@@ -462,7 +462,7 @@ class InterceptProxy extends EventEmitter {
           resolve({ status: res.statusCode, statusText: res.statusMessage, headers: R.pairsFromRaw(res.rawHeaders), body: await collect(res) });
         } catch (e) { reject(e); }
       });
-      req.on('timeout', () => req.destroy(new Error('Zaman aşımı (30 sn)')));
+      req.on('timeout', () => req.destroy(new Error('Timed out (30 s)')));
       req.on('error', reject);
       req.end(body);
     });

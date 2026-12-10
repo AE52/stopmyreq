@@ -1,7 +1,7 @@
-// Ham HTTP metni <-> yapılandırılmış istek/yanıt dönüşümleri.
+// Raw HTTP text <-> structured request/response.
 const zlib = require('zlib');
 
-const BINARY_PLACEHOLDER = '[[binary gövde — değiştirilmeden gönderilir]]';
+const BINARY_PLACEHOLDER = '[[binary body, sent unchanged]]';
 
 function bufToText(buf) {
   if (!buf || !buf.length) return '';
@@ -12,7 +12,7 @@ function bufToText(buf) {
   }
 }
 
-// [[ad, değer], ...] — Node rawHeaders dizisinden
+// [[name, value], ...] from Node's rawHeaders array
 function pairsFromRaw(rawHeaders) {
   const out = [];
   for (let i = 0; i < rawHeaders.length; i += 2) out.push([rawHeaders[i], rawHeaders[i + 1]]);
@@ -44,18 +44,18 @@ function parseHeaderLines(lines) {
   for (const line of lines) {
     if (!line.trim()) continue;
     const i = line.indexOf(':');
-    if (i <= 0) throw new Error(`Geçersiz başlık satırı: ${line}`);
+    if (i <= 0) throw new Error(`Invalid header line: ${line}`);
     headers.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
   }
   return headers;
 }
 
-// scheme: 'https:' / 'http:' — hedef mutlak URL değilse kullanılır
+// scheme: 'https:' or 'http:', used when the target is not an absolute URL
 function parseRawRequest(raw, scheme = 'https:') {
   const { head, body } = splitHeadBody(raw);
   const [first, ...rest] = head.split('\n');
   const m = first.trim().match(/^(\S+)\s+(\S+)(?:\s+HTTP\/\S+)?$/i);
-  if (!m) throw new Error('İlk satır "METHOD /yol HTTP/1.1" biçiminde olmalı');
+  if (!m) throw new Error('First line must look like "METHOD /path HTTP/1.1"');
   const method = m[1].toUpperCase();
   const target = m[2];
   const headers = parseHeaderLines(rest);
@@ -63,7 +63,7 @@ function parseRawRequest(raw, scheme = 'https:') {
   let url;
   if (/^https?:\/\//i.test(target)) url = target;
   else {
-    if (!host) throw new Error('Host başlığı gerekli');
+    if (!host) throw new Error('Host header is required');
     url = `${scheme}//${host[1]}${target.startsWith('/') ? target : '/' + target}`;
   }
   return { method, url, headers, body };
@@ -79,7 +79,7 @@ function parseRawResponse(raw) {
   const { head, body } = splitHeadBody(raw);
   const [first, ...rest] = head.split('\n');
   const m = first.trim().match(/^HTTP\/\S+\s+(\d{3})\s*(.*)$/i);
-  if (!m) throw new Error('İlk satır "HTTP/1.1 200 OK" biçiminde olmalı');
+  if (!m) throw new Error('First line must look like "HTTP/1.1 200 OK"');
   return { status: Number(m[1]), statusText: m[2], headers: parseHeaderLines(rest), body };
 }
 
@@ -91,17 +91,17 @@ function decodeBody(buf, encoding) {
     if (enc === 'deflate') { try { return zlib.inflateSync(buf); } catch { return zlib.inflateRawSync(buf); } }
     if (enc === 'br') return zlib.brotliDecompressSync(buf);
     if (enc === 'zstd' && zlib.zstdDecompressSync) return zlib.zstdDecompressSync(buf);
-  } catch { /* olduğu gibi göster */ }
+  } catch { /* show as is */ }
   return buf;
 }
 
-// Görüntülemek için gövde metni (sıkıştırma açılır, binary ise yer tutucu)
+// Body text for display (decompressed, placeholder for binary)
 function bodyForDisplay(buf, headers, truncated) {
   if (!buf || !buf.length) return '';
   const enc = headers.find(([k]) => k.toLowerCase() === 'content-encoding')?.[1];
   const plain = decodeBody(buf, enc);
   const text = bufToText(plain);
-  const note = truncated ? '\n\n[... kesildi]' : '';
+  const note = truncated ? '\n\n[... truncated]' : '';
   return text == null ? BINARY_PLACEHOLDER : text + note;
 }
 
