@@ -1,5 +1,6 @@
 {
   "name": "stopmyreq",
+  "productName": "StopMyReq",
   "version": "1.0.0",
   "description": "Stop and intercept requests from open Chrome windows on macOS",
   "author": "AE52",
@@ -12,12 +13,36 @@
   "type": "commonjs",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "com.ae52.stopmyreq",
+    "productName": "StopMyReq",
+    "files": [
+      "*.js",
+      "ui/**"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": null
+    },
+    "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
   },
   "dependencies": {
     "node-forge": "^1.4.4"
   },
   "devDependencies": {
-    "electron": "^45.6.2"
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
   }
 }
