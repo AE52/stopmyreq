@@ -81,8 +81,10 @@ async function flush() {
   const { stdout } = await run('netstat', ['-ano', '-p', 'tcp']);
   const pids = new Map();
   for (const line of stdout.split('\n')) {
-    const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+ESTABLISHED\s+(\d+)$/i);
-    if (m && batch.has(Number(m[1])) && Number(m[2]) !== process.pid) pids.set(Number(m[1]), Number(m[2]));
+    // The state column is localized on non-English Windows, so don't match on it
+    const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+:\d+\s+\S+\s+(\d+)$/i);
+    const pid = m && Number(m[2]);
+    if (m && pid > 0 && pid !== process.pid && batch.has(Number(m[1]))) pids.set(Number(m[1]), pid);
   }
   const unknown = [...new Set(pids.values())].filter((p) => !procCache.has(p));
   if (unknown.length) {
