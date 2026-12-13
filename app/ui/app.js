@@ -44,6 +44,8 @@ function fmtShortcut(acc) {
   return acc.split('+').map((k) => map[k.toLowerCase()] ?? k.toUpperCase()).join('');
 }
 
+const cleanErr = (e) => String(e?.message || e).replace(/^Error invoking remote method '\w+': (Error: )?/, '');
+
 function toast(text, kind = '') {
   const t = el('div', `toast ${kind}`, text);
   $('toasts').append(t);
@@ -77,17 +79,10 @@ function setView(id, raw, placeholder) {
   v.scrollTop = 0;
 }
 
+// Through the main process, the web clipboard API fails when the window is not focused
 async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); }
-  catch {
-    const ta = el('textarea');
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-  }
-  toast('Copied', 'ok');
+  try { await call('copy', { text }); toast('Copied', 'ok'); }
+  catch (e) { toast(`Could not copy: ${cleanErr(e)}`, 'error'); }
 }
 
 for (const b of document.querySelectorAll('[data-copy]')) {
@@ -346,6 +341,8 @@ function updateHInfo() {
   $('hEmpty').classList.toggle('hidden', hist.size > 0);
   $('btnClear').disabled = !hist.size;
   $('btnHToRepeater').disabled = hSel == null;
+  $('btnCurl').disabled = hSel == null;
+  $('btnHar').disabled = !shown;
 }
 
 function refilter() {
@@ -394,6 +391,17 @@ async function loadDetail(id) {
 }
 
 $('btnClear').onclick = () => call('clearHistory');
+$('btnCurl').onclick = async () => {
+  if (hSel == null) return;
+  try { copyText(await call('curl', { id: hSel })); } catch (e) { toast(cleanErr(e), 'error'); }
+};
+$('btnHar').onclick = async () => {
+  const ids = [...hRows.entries()].filter(([, tr]) => tr.style.display !== 'none').map(([id]) => id);
+  try {
+    const r = await call('exportHar', { ids });
+    if (r) toast(`Saved ${r.count} request${r.count === 1 ? '' : 's'} to ${r.path.split(/[\\/]/).pop()}`, 'ok');
+  } catch (e) { toast(cleanErr(e), 'error'); }
+};
 $('btnHToRepeater').onclick = () => {
   const raw = $('hReq').dataset.raw;
   if (raw) toRepeater(raw, $('hReq').dataset.url);
@@ -443,13 +451,16 @@ async function sendRepeater() {
     }
     $('rInfo').textContent = `${r.ms} ms · ${fmtSize(r.size) || '0 B'}`;
   } catch (e) {
-    setView('rRes', `[error] ${e.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '')}`);
+    setView('rRes', `[error] ${cleanErr(e)}`);
     $('rStatus').textContent = 'failed';
     $('rStatus').className = 'pill e';
     $('rInfo').textContent = '';
   } finally { $('btnSend').disabled = false; }
 }
 $('btnSend').onclick = sendRepeater;
+$('btnRCurl').onclick = async () => {
+  try { copyText(await call('curlRaw', { raw: $('rReq').value, scheme: rScheme })); } catch (e) { toast(cleanErr(e), 'error'); }
+};
 
 // ---------- settings ----------
 

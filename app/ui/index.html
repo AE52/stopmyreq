@@ -123,6 +123,7 @@
           <div class="toolbar-spacer"></div>
           <span id="hInfo" class="muted"></span>
           <button id="btnHToRepeater">Send to Repeater</button>
+          <button id="btnHar" title="Save the requests in the list as a HAR file">Export HAR</button>
           <button id="btnClear" class="danger-ghost">Clear</button>
         </div>
 
@@ -141,7 +142,7 @@
           <div class="gutter"></div>
           <div class="split h inner" data-split="history-detail">
             <div class="pane">
-              <div class="pane-head"><span>Request</span><button class="icon-btn copy" data-copy="hReq" title="Copy">Copy</button></div>
+              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
@@ -168,7 +169,7 @@
         </div>
         <div class="split h" data-split="repeater">
           <div class="pane">
-            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span></div>
+            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span><button id="btnRCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button></div>
             <textarea id="rReq" class="code" spellcheck="false">GET / HTTP/1.1
 Host: example.com
 Accept: */*

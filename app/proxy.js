@@ -5,6 +5,7 @@ const net = require('net');
 const tls = require('tls');
 const { EventEmitter } = require('events');
 const R = require('./raw');
+const X = require('./export');
 const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
@@ -435,6 +436,17 @@ class InterceptProxy extends EventEmitter {
     else if (e.kind !== 'http') response = `[${e.kind}] ${e.status ? `${e.status} ${e.statusText}` : 'connecting'}`;
     else response = '[waiting for response]';
     return { request, response, url: e.url, kind: e.kind };
+  }
+
+  curl(id) {
+    const e = this.history.get(id);
+    if (!e) throw new Error('Entry not found');
+    return X.toCurl({ method: e.method, url: e.url, headers: e.reqHeaders, body: e.reqBody, truncated: e.reqTruncated });
+  }
+
+  har(ids, version) {
+    const list = (ids ? ids.map((i) => this.history.get(i)) : [...this.history.values()]).filter(Boolean);
+    return X.toHar(list, version);
   }
 
   clearHistory() {

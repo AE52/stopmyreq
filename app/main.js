@@ -1,11 +1,13 @@
 // StopMyReq: Electron main process.
-const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, nativeTheme, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, globalShortcut, nativeImage, nativeTheme, shell, dialog, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
 const { SystemProxy, freezeBrowsers, networkPids } = require('./system');
 const { BROWSERS, IDS } = require('./browsers');
+const { toCurl } = require('./export');
+const { parseRawRequest } = require('./raw');
 
 const isMac = process.platform === 'darwin';
 
@@ -175,6 +177,22 @@ async function handle(msg) {
     case 'detail': return proxy.detail(msg.id);
     case 'repeat': return proxy.repeat(msg.raw, msg.scheme, msg.follow);
     case 'clearHistory': return proxy.clearHistory();
+    case 'copy': clipboard.writeText(String(msg.text ?? '')); return true;
+    case 'curl': return proxy.curl(msg.id);
+    case 'curlRaw': {
+      const p = parseRawRequest(msg.raw, msg.scheme);
+      return toCurl({ ...p, body: p.body });
+    }
+    case 'exportHar': {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: 'Export HAR', defaultPath: `stopmyreq-${stamp}.har`, filters: [{ name: 'HAR', extensions: ['har'] }],
+      });
+      if (canceled || !filePath) return null;
+      const har = proxy.har(msg.ids, app.getVersion());
+      fs.writeFileSync(filePath, JSON.stringify(har, null, 2));
+      return { path: filePath, count: har.log.entries.length };
+    }
     case 'trustCA':
       await ca.trust();
       proxy.caTrusted = await ca.isTrusted();
