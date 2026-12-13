@@ -47,6 +47,23 @@ npm start
 - **Browsers**: pick which browsers to stop in Settings. Traffic from other apps passes through untouched.
   Only Chrome is tested so far, the others use the same Chromium process layout. On Windows, Chromium runs as `chrome.exe` and counts as Chrome.
 
+## Use it from Claude Code (MCP)
+
+StopMyReq has a built-in MCP server, so AI tools can read the captured requests and use the kill switch, intercept and repeater.
+
+1. Open **Settings → AI (MCP)**, turn on **MCP server** and save.
+2. Click **Copy command** and run it in a terminal. It looks like this:
+
+   ```sh
+   claude mcp add --transport http --scope user stopmyreq http://127.0.0.1:8898/mcp --header "Authorization: Bearer <token>"
+   ```
+
+3. Ask Claude things like "list the failed requests to api.example.com", "show me the login request" or "turn on the kill switch".
+
+Other MCP clients can use **Copy JSON config**. Tools: `get_status`, `list_requests`, `get_request`, `get_curl`, `set_kill_switch`, `set_intercept`, `list_intercepted`, `forward_request`, `drop_request`, `send_request`, `clear_history`.
+
+The server only listens on `127.0.0.1` and needs the token. It is off by default. Keep in mind the AI can see everything StopMyReq records, cookies and tokens too. Turn off **Allow changes** for read only access.
+
 ## Known limits
 
 - Connections opened before the app started do not go through the proxy. The "pause network process" option stops those too.
@@ -87,6 +104,7 @@ Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta
 - Hangi tarayıcıların durdurulacağını **Settings → Browsers** bölümünden seçebilirsin. Şimdilik sadece Chrome'da test edildi, diğerleri aynı Chromium yapısını kullanıyor.
 - **Intercept**, **History** ve **Repeater** sekmeleriyle istekleri tutabilir, düzenleyip tekrar gönderebilirsin. History'deki bir isteği cURL olarak kopyalayabilir, listeyi HAR dosyası olarak kaydedebilirsin.
 - HTTPS içeriğini görmek için **Settings → Trust certificate**.
+- **Claude Code / MCP:** **Settings → AI (MCP)** bölümünden MCP sunucusunu aç, **Copy command** ile kopyaladığın `claude mcp add ...` komutunu terminalde çalıştır. Sonra Claude'a "hata veren istekleri listele" ya da "kill switch'i aç" gibi şeyler sorabilirsin. Sunucu sadece bu bilgisayardan ve token ile erişilebilir, varsayılan olarak kapalıdır. Yapay zeka kaydedilen her şeyi (cookie ve token'lar dahil) görebilir.
 - Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur.
 
 ## License
