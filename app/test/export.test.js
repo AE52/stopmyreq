@@ -4,7 +4,7 @@ const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const X = require('../export');
 
-test('curl command quotes safely', () => {
+test('curl command quotes safely', { skip: process.platform === 'win32' && 'needs sh' }, () => {
   const cmd = X.toCurl({ method: 'POST', url: 'https://api.example.com/a?b=1',
     headers: [['Host', 'api.example.com'], ['Content-Type', 'application/json'], ['X-Note', "it's"], ['Accept-Encoding', 'gzip'], ['Content-Length', '9']],
     body: Buffer.from('{"q":"x"}') });

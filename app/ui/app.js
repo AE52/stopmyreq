@@ -112,8 +112,8 @@ async function init() {
   const snap = await call('snapshot');
   for (const it of snap.queue) queue.set(it.id, it);
   renderStatus(snap.status);
-  await loadBrowsers();
   fillSettingsForm();
+  loadBrowsers(); // slow on Windows, don't wait for it
   renderQueue();
   addHistory(snap.history);
   setView('hReq', '', 'Select a request above.');
@@ -506,7 +506,7 @@ function setBrowserChecks(ids) {
 const browserChecks = () => [...$('sBrowsers').querySelectorAll('input:checked')].map((i) => i.value);
 
 async function loadBrowsers() {
-  try { browserList = await call('browsers'); renderBrowsers(); } catch (e) { toast(e.message, 'error'); }
+  try { browserList = await call('browsers'); renderBrowsers(); updateSaveBar(); } catch (e) { toast(cleanErr(e), 'error'); }
 }
 $('btnBrowsersRefresh').onclick = loadBrowsers;
 

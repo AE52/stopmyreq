@@ -20,7 +20,7 @@ const DEFAULTS = {
   systemProxy: true,   // point the OS proxy settings at this app
   mitm: true,          // decrypt HTTPS (if the CA is trusted)
   chromeOnly: true,    // only stop/capture the browsers below, other apps pass through untouched
-  browsers: ['chrome'],
+  browsers: ['chrome', 'chromium'],
   freezeOnKill: true,  // also pause the browser's network process on kill
   capture: true,
   intercept: false,
@@ -210,6 +210,7 @@ async function handle(msg) {
 // ---------- lifecycle ----------
 
 async function cleanup() {
+  await settingsChain; // let a pending pause finish before resuming
   try { await freezeBrowsers(false); } catch {}
   try { await sysProxy.restore(); } catch {}
   proxy?.stop();
