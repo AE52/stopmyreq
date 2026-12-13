@@ -8,6 +8,10 @@ const { SystemProxy, freezeChrome, chromeNetworkPids } = require('./system');
 
 const isMac = process.platform === 'darwin';
 
+// A second copy would undo the first one's proxy settings, so only allow one
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.exit(0);
+
 const DEFAULTS = {
   port: 8899,
   systemProxy: true,   // point the OS proxy settings at this app
@@ -51,7 +55,7 @@ function send(msg) {
 function status() {
   return {
     type: 'status', settings: { ...S }, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
-    listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
+    port: proxy?.port || S.port, listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
     caPath: ca?.certPath,
   };
 }
@@ -61,15 +65,25 @@ function refreshUi() {
   updateTray();
 }
 
-async function setSettings(patch) {
+// Changes run one at a time, so a fast double press can't leave the browser paused.
+// patch can be a function of the current settings (for toggles).
+let settingsChain = Promise.resolve();
+function setSettings(patch) {
+  const run = settingsChain.then(() => applySettings(typeof patch === 'function' ? patch(S) : patch));
+  settingsChain = run.catch(() => {});
+  return run;
+}
+
+async function applySettings(patch) {
   const prev = { ...S };
   Object.assign(S, patch);
   saveSettings();
 
   if (S.kill !== prev.kill) {
     if (S.kill) {
-      if (S.freezeOnKill) frozenCount = await freezeChrome(true);
+      // Close sockets first, pausing the network process can take a moment on Windows
       await proxy.applyKill();
+      if (S.freezeOnKill) frozenCount = await freezeChrome(true);
     } else {
       await freezeChrome(false);
       frozenCount = 0;
@@ -79,7 +93,7 @@ async function setSettings(patch) {
     for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' });
   }
   if (S.systemProxy !== prev.systemProxy) {
-    if (S.systemProxy) await sysProxy.enable(S.port);
+    if (S.systemProxy) await sysProxy.enable(proxy.port);
     else await sysProxy.restore();
   }
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
@@ -90,7 +104,7 @@ function registerShortcut() {
   globalShortcut.unregisterAll();
   if (!S.killShortcut) return;
   try {
-    if (!globalShortcut.register(S.killShortcut, () => setSettings({ kill: !S.kill }))) {
+    if (!globalShortcut.register(S.killShortcut, () => setSettings((cur) => ({ kill: !cur.kill })))) {
       console.warn('Could not register shortcut:', S.killShortcut);
     }
   } catch (e) { console.warn('Shortcut error:', e.message); }
@@ -103,9 +117,9 @@ function updateTray() {
   if (isMac) tray.setTitle(S.kill ? '⛔ STOP' : S.intercept ? `✋ ${proxy.queue.size || 'INT'}` : '● SMR');
   tray.setToolTip(S.kill ? 'StopMyReq: stopped' : S.intercept ? `StopMyReq: intercepting (${proxy.queue.size})` : 'StopMyReq');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: S.kill ? 'Release (turn off kill switch)' : 'Kill switch: stop everything', accelerator: S.killShortcut, click: () => setSettings({ kill: !S.kill }) },
-    { label: 'Intercept', type: 'checkbox', checked: S.intercept, click: () => setSettings({ intercept: !S.intercept }) },
-    { label: 'System proxy', type: 'checkbox', checked: S.systemProxy, click: () => setSettings({ systemProxy: !S.systemProxy }) },
+    { label: S.kill ? 'Release (turn off kill switch)' : 'Kill switch: stop everything', accelerator: S.killShortcut, click: () => setSettings((cur) => ({ kill: !cur.kill })) },
+    { label: 'Intercept', type: 'checkbox', checked: S.intercept, click: () => setSettings((cur) => ({ intercept: !cur.intercept })) },
+    { label: 'System proxy', type: 'checkbox', checked: S.systemProxy, click: () => setSettings((cur) => ({ systemProxy: !cur.systemProxy })) },
     { type: 'separator' },
     { label: 'Show window', click: showWindow },
     { label: 'Quit', role: 'quit' },
@@ -142,6 +156,9 @@ async function handle(msg) {
         history: [...proxy.history.values()].map((e) => proxy.histSummary(e)),
       };
     case 'set': return setSettings(msg.patch);
+    case 'toggle':
+      if (!['kill', 'intercept', 'capture'].includes(msg.key)) throw new Error(`Can't toggle ${msg.key}`);
+      return setSettings((cur) => ({ [msg.key]: !cur[msg.key] }));
     case 'forward': return proxy.decide(msg.id, { action: 'forward', raw: msg.raw });
     case 'drop': return proxy.decide(msg.id, { action: 'drop' });
     case 'forwardAll': for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' }); return;
@@ -168,7 +185,10 @@ async function cleanup() {
   proxy?.stop();
 }
 
+app.on('second-instance', () => showWindow());
+
 app.whenReady().then(async () => {
+  if (!gotLock) return;
   const dir = app.getPath('userData');
   settingsFile = path.join(dir, 'settings.json');
   S = loadSettings();
@@ -215,14 +235,14 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('activate', showWindow);
+app.on('activate', () => { if (gotLock && proxy) showWindow(); });
 app.on('before-quit', (e) => {
-  if (quitting) return;
+  if (quitting || !gotLock) return;
   e.preventDefault();
   quitting = true;
   cleanup().finally(() => app.exit(0));
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(sig, () => { quitting = true; cleanup().finally(() => process.exit(0)); });
+  process.on(sig, () => { if (!gotLock) process.exit(0); quitting = true; cleanup().finally(() => process.exit(0)); });
 }

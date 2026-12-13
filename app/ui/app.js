@@ -147,7 +147,7 @@ function renderStatus(s) {
   $('chkResponses').checked = !!S.interceptResponses;
 
   $('hlProxy').className = `led ${s.listening ? 'on' : 'off'}`;
-  $('hlPort').textContent = `:${S.port}`;
+  $('hlPort').textContent = `:${s.port}`;
   $('hlSys').className = `led ${s.systemProxy ? 'on' : 'off'}`;
   $('hlCa').className = `led ${S.mitm && s.caTrusted ? 'on' : S.mitm ? 'off' : ''}`;
   $('hlConn').textContent = s.connections;
@@ -177,7 +177,7 @@ function renderStatus(s) {
 }
 
 const set = (patch) => call('set', { patch }).catch((e) => toast(e.message, 'error'));
-const toggleKill = () => set({ kill: !st.settings.kill });
+const toggleKill = () => call('toggle', { key: 'kill' }).catch((e) => toast(e.message, 'error'));
 $('btnKill').onclick = toggleKill;
 $('btnRelease').onclick = () => set({ kill: false });
 $('tglIntercept').onchange = (e) => set({ intercept: e.target.checked });

@@ -9,7 +9,8 @@ const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
   'te', 'trailer', 'upgrade']);
-const MAX_STORE = 2 * 1024 * 1024;
+const MAX_STORE = 2 * 1024 * 1024;       // per body
+const HISTORY_BYTES = 256 * 1024 * 1024;  // all stored bodies together
 const agents = {
   'http:': new http.Agent({ keepAlive: true, maxSockets: 64 }),
   'https:': new https.Agent({ keepAlive: true, maxSockets: 64 }),
@@ -26,6 +27,12 @@ function toHeaderObject(pairs, { dropHop = true } = {}) {
   }
   return obj;
 }
+
+function storedReqBody(body) {
+  return { reqBody: body.subarray(0, MAX_STORE), reqTruncated: body.length > MAX_STORE };
+}
+
+const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0);
 
 function flatPairs(pairs) {
   const out = [];
@@ -55,6 +62,7 @@ class InterceptProxy extends EventEmitter {
     this.upstreams = new Set();
     this.seq = 0;
     this.histSeq = 0;
+    this.histBytes = 0;
     this.dirty = new Set();
     this.timer = null;
   }
@@ -216,7 +224,7 @@ class InterceptProxy extends EventEmitter {
     let method = req.method;
     let reqUrl = url;
     const entry = target && this.S.capture
-      ? this.addHistory({ method, url, proc, reqHeaders: headers, reqBody: body }) : null;
+      ? this.addHistory({ method, url, proc, reqHeaders: headers, ...storedReqBody(body) }) : null;
 
     // Intercept (request stage)
     const intercepted = target && this.S.intercept && this.inScope(url);
@@ -232,7 +240,7 @@ class InterceptProxy extends EventEmitter {
           const p = R.parseRawRequest(d.raw, new URL(url).protocol);
           method = p.method; reqUrl = p.url; headers = p.headers;
           body = p.body === R.BINARY_PLACEHOLDER ? body : Buffer.from(p.body, 'utf8');
-          if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, reqBody: body, edited: true });
+          if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, ...storedReqBody(body), edited: true });
         } catch (e) {
           if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}`, done: true });
           res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
@@ -369,18 +377,30 @@ class InterceptProxy extends EventEmitter {
       resHeaders: [], resBody: null, size: 0, error: '', done, ...fields, process: fields.proc?.name || '' };
     delete e.proc;
     this.history.set(id, e);
-    while (this.history.size > (this.S.historyLimit || 5000)) {
-      const oldest = this.history.keys().next().value;
-      this.history.delete(oldest);
-      this.emit('history-remove', oldest);
-    }
+    this.histBytes += bodyBytes(e);
+    this.trimHistory();
     this.markDirty(id);
     return e;
   }
 
   patchHistory(e, patch) {
+    const before = bodyBytes(e);
     Object.assign(e, patch);
-    if (this.history.has(e.id)) this.markDirty(e.id);
+    if (!this.history.has(e.id)) return;
+    this.histBytes += bodyBytes(e) - before;
+    this.trimHistory();
+    this.markDirty(e.id);
+  }
+
+  // Drop the oldest entries past the count limit or the memory budget
+  trimHistory() {
+    const limit = this.S.historyLimit || 5000;
+    while (this.history.size > 1 && (this.history.size > limit || this.histBytes > HISTORY_BYTES)) {
+      const [oldest, e] = this.history.entries().next().value;
+      this.histBytes -= bodyBytes(e);
+      this.history.delete(oldest);
+      this.emit('history-remove', oldest);
+    }
   }
 
   markDirty(id) {
@@ -406,7 +426,7 @@ class InterceptProxy extends EventEmitter {
     const e = this.history.get(id);
     if (!e) throw new Error('Entry not found');
     const request = R.buildRawRequest({ method: e.method, url: e.url, headers: e.reqHeaders,
-      body: R.bodyForDisplay(e.reqBody, e.reqHeaders) });
+      body: R.bodyForDisplay(e.reqBody, e.reqHeaders, e.reqTruncated) });
     let response;
     if (e.status != null && e.kind === 'http') {
       response = R.buildRawResponse({ status: e.status, statusText: e.statusText, headers: e.resHeaders,
@@ -419,6 +439,7 @@ class InterceptProxy extends EventEmitter {
 
   clearHistory() {
     this.history.clear();
+    this.histBytes = 0;
     this.emit('history-clear');
   }
 
