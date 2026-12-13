@@ -282,6 +282,10 @@ tr.err td.path { color: #ff9c9c; }
 .bitem .led { box-shadow: none; }
 .bitem small { color: var(--text-3); font-size: 11px; }
 
+.mcp-connect { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.mcp-label { color: var(--text-2); font-weight: 500; }
+.cmd { margin: 0; padding: 10px 12px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 6px; font: 12px/1.5 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 /* ---------- toasts ---------- */
 
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 10; pointer-events: none; }

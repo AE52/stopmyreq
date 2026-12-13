@@ -8,6 +8,7 @@ const { SystemProxy, freezeBrowsers, networkPids } = require('./system');
 const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
+const { McpServer, newToken } = require('./mcp');
 
 const isMac = process.platform === 'darwin';
 
@@ -30,12 +31,16 @@ const DEFAULTS = {
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
+  mcp: false,          // MCP server for AI tools (Claude Code etc.)
+  mcpPort: 8898,
+  mcpWrite: true,      // let the AI change things, not only read
 };
 const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy;
+let win, tray, proxy, ca, sysProxy, mcp;
+let mcpTokenFile;
 let S;
 let settingsFile;
 let quitting = false;
@@ -64,6 +69,7 @@ function status() {
     type: 'status', settings: { ...S }, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
     port: proxy?.port || S.port, listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
     caPath: ca?.certPath,
+    mcp: { running: !!mcp?.running, port: mcp?.port || S.mcpPort, error: mcp?.error || '' },
   };
 }
 
@@ -108,6 +114,7 @@ async function applySettings(patch) {
     else await sysProxy.restore();
   }
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
+  if (S.mcp !== prev.mcp || S.mcpPort !== prev.mcpPort) await restartMcp();
   refreshUi();
 }
 
@@ -119,6 +126,39 @@ function registerShortcut() {
       console.warn('Could not register shortcut:', S.killShortcut);
     }
   } catch (e) { console.warn('Shortcut error:', e.message); }
+}
+
+// ---------- MCP ----------
+
+function mcpToken() {
+  try {
+    const t = fs.readFileSync(mcpTokenFile, 'utf8').trim();
+    if (t) return t;
+  } catch {}
+  return resetMcpToken();
+}
+
+function resetMcpToken() {
+  const t = newToken();
+  fs.writeFileSync(mcpTokenFile, t, { mode: 0o600 });
+  if (mcp) mcp.token = t;
+  return t;
+}
+
+async function restartMcp() {
+  mcp.stop();
+  mcp.error = '';
+  if (S.mcp) await mcp.start(S.mcpPort, mcpToken());
+}
+
+function mcpInfo() {
+  const url = `http://127.0.0.1:${mcp.port || S.mcpPort}/mcp`;
+  const token = mcpToken();
+  return {
+    url, token,
+    command: `claude mcp add --transport http --scope user stopmyreq ${url} --header "Authorization: Bearer ${token}"`,
+    json: JSON.stringify({ mcpServers: { stopmyreq: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2),
+  };
 }
 
 // ---------- tray / menu bar ----------
@@ -178,6 +218,8 @@ async function handle(msg) {
     case 'repeat': return proxy.repeat(msg.raw, msg.scheme, msg.follow);
     case 'clearHistory': return proxy.clearHistory();
     case 'copy': clipboard.writeText(String(msg.text ?? '')); return true;
+    case 'mcpInfo': return mcpInfo();
+    case 'mcpNewToken': resetMcpToken(); return mcpInfo();
     case 'curl': return proxy.curl(msg.id);
     case 'curlRaw': {
       const p = parseRawRequest(msg.raw, msg.scheme);
@@ -214,6 +256,7 @@ async function cleanup() {
   try { await freezeBrowsers(false); } catch {}
   try { await sysProxy.restore(); } catch {}
   proxy?.stop();
+  mcp?.stop();
 }
 
 app.on('second-instance', () => showWindow());
@@ -244,6 +287,14 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
+  mcpTokenFile = path.join(dir, 'mcp-token');
+  mcp = new McpServer({
+    proxy, status, version: app.getVersion(),
+    setSettings: (patch) => setSettings(patch),
+    allowWrite: () => !!S.mcpWrite,
+  });
+  if (S.mcp) await mcp.start(S.mcpPort, mcpToken());
+
   if (S.systemProxy) {
     try { await sysProxy.enable(S.port); }
     catch (e) { dialog.showErrorBox('StopMyReq', `Could not set the system proxy:\n${e.message}`); }

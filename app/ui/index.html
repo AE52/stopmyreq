@@ -221,6 +221,29 @@ Accept: */*
           </div>
 
           <div class="card">
+            <div class="card-head">
+              <h3>AI (MCP)</h3>
+              <span id="mcpState" class="chip"></span>
+            </div>
+            <p class="desc">Lets AI tools like Claude Code read captured requests and use the kill switch, intercept and repeater.
+              The AI can see everything StopMyReq records, including cookies and tokens.</p>
+            <label class="opt"><input type="checkbox" id="sMcp"><span class="track"></span>
+              <span><b>MCP server</b><small>Only reachable from this computer and needs the token below.</small></span></label>
+            <label class="opt"><input type="checkbox" id="sMcpWrite"><span class="track"></span>
+              <span><b>Allow changes</b><small>Kill switch, intercept, forward / drop and sending requests. Off means read only.</small></span></label>
+            <div id="mcpConnect" class="mcp-connect hidden">
+              <span class="mcp-label">Add it to Claude Code with this command:</span>
+              <pre id="mcpCmd" class="cmd"></pre>
+              <div class="row">
+                <button id="btnMcpCopy" class="primary">Copy command</button>
+                <button id="btnMcpJson" title="For other MCP clients">Copy JSON config</button>
+                <div class="toolbar-spacer"></div>
+                <button id="btnMcpToken" class="danger-ghost" title="Connected tools stop working until you add the new token">New token</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
             <h3>Intercept rules</h3>
             <label class="field"><span>Only intercept URLs matching <small>regex, empty means everything</small></span>
               <input id="sScope" placeholder="e.g. api\.example\.com" spellcheck="false"><em class="err-msg"></em></label>
@@ -234,6 +257,7 @@ Accept: */*
               <label class="field"><span>Kill switch shortcut</span><input id="sShortcut" placeholder="CommandOrControl+Shift+9" spellcheck="false"></label>
               <label class="field"><span>History limit</span><input id="sLimit" type="number" min="100" step="100"></label>
               <label class="field"><span>Proxy port <small>applies after restart</small></span><input id="sPort" type="number" min="1024" max="65535"></label>
+              <label class="field"><span>MCP port</span><input id="sMcpPort" type="number" min="1024" max="65535"></label>
             </div>
           </div>
         </div>

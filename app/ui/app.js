@@ -170,6 +170,7 @@ function renderStatus(s) {
   $('btnTrust').classList.toggle('hidden', !!s.caTrusted);
 
   if (!queue.size) renderQueueEmpty();
+  renderMcp(s);
 }
 
 const set = (patch) => call('set', { patch }).catch((e) => toast(e.message, 'error'));
@@ -468,6 +469,36 @@ const FIELDS = {
   sSystemProxy: ['systemProxy', 'check'], sMitm: ['mitm', 'check'], sChromeOnly: ['chromeOnly', 'check'],
   sFreeze: ['freezeOnKill', 'check'], sScope: ['scope', 'text'], sExclude: ['exclude', 'text'],
   sShortcut: ['killShortcut', 'text'], sLimit: ['historyLimit', 'num'], sPort: ['port', 'num'],
+  sMcp: ['mcp', 'check'], sMcpWrite: ['mcpWrite', 'check'], sMcpPort: ['mcpPort', 'num'],
+};
+
+// ---------- MCP ----------
+
+let mcpInfo = null;
+
+function renderMcp(s) {
+  const m = s.mcp || {};
+  const on = !!s.settings.mcp;
+  $('mcpState').textContent = m.running ? `Running on :${m.port}` : m.error ? m.error : 'Off';
+  $('mcpState').className = `chip ${m.running ? 'ok' : m.error ? 'danger' : ''}`;
+  $('mcpConnect').classList.toggle('hidden', !(on && m.running));
+  if (on && m.running && (!mcpInfo || !mcpInfo.url.includes(`:${m.port}/`))) loadMcpInfo();
+}
+
+async function loadMcpInfo() {
+  try {
+    mcpInfo = await call('mcpInfo');
+    // Hide the token on screen, the copy buttons use the real one
+    $('mcpCmd').textContent = mcpInfo.command.replace(mcpInfo.token, `${mcpInfo.token.slice(0, 4)}••••••••`);
+  } catch (e) { toast(cleanErr(e), 'error'); }
+}
+
+$('btnMcpCopy').onclick = () => mcpInfo && copyText(mcpInfo.command);
+$('btnMcpJson').onclick = () => mcpInfo && copyText(mcpInfo.json);
+$('btnMcpToken').onclick = async () => {
+  mcpInfo = await call('mcpNewToken');
+  await loadMcpInfo();
+  toast('New token made. Add StopMyReq to your AI tool again.', 'ok');
 };
 
 // ---------- browsers ----------
@@ -530,6 +561,7 @@ function formValues() {
   }
   out.browsers = browserChecks();
   out.historyLimit = Math.max(100, out.historyLimit || 5000);
+  out.mcpPort = out.mcpPort >= 1024 && out.mcpPort <= 65535 ? out.mcpPort : 8898;
   out.port = out.port >= 1024 && out.port <= 65535 ? out.port : 8899;
   return out;
 }

@@ -89,7 +89,7 @@ class InterceptProxy extends EventEmitter {
 
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(port, '127.0.0.1', () => { this.port = port; resolve(); });
+      this.server.listen(port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(); });
     });
   }
 
