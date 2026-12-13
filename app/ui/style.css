@@ -254,7 +254,7 @@ tr.err td.path { color: #ff9c9c; }
 .card { width: 100%; max-width: 720px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .card h3 { margin: 0; font-size: 14px; }
 .card-head { display: flex; align-items: center; gap: 10px; }
-.card-head .chip { margin-left: auto; }
+.card-head .chip, .card-head .icon-btn { margin-left: auto; }
 .desc { margin: 0; color: var(--text-2); line-height: 1.5; }
 .row { display: flex; gap: 8px; align-items: center; }
 .opt { align-items: flex-start; gap: 12px; padding: 4px 0; }
@@ -271,6 +271,16 @@ tr.err td.path { color: #ff9c9c; }
 .savebar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--bg-2); flex: none; }
 .savebar #sInfo { margin-right: auto; }
 .savebar.dirty #sInfo { color: var(--yellow); }
+
+.browser-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.bitem { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); cursor: pointer; transition: border-color .12s, background .12s; }
+.bitem:hover { border-color: #474b55; }
+.bitem input { margin: 0; accent-color: var(--accent); }
+.bitem.on { border-color: rgba(255, 122, 47, .5); background: var(--accent-bg); }
+.bitem.off { opacity: .45; cursor: default; }
+.bitem .bname { flex: 1; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bitem .led { box-shadow: none; }
+.bitem small { color: var(--text-3); font-size: 11px; }
 
 /* ---------- toasts ---------- */
 

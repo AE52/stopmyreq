@@ -121,3 +121,15 @@ test('history limit drops the oldest entries', async () => {
     assert.deepEqual([...proxy.history.values()].map((e) => new URL(e.url).pathname), ['/n2', '/n3', '/n4']);
   } finally { settings.historyLimit = 100; }
 });
+
+test('only the selected browsers are targets', async () => {
+  settings.chromeOnly = true;
+  settings.browsers = ['edge'];
+  try {
+    const t = (proc) => { proxy.portProc.set(1, Promise.resolve(proc)); return proxy.isTarget(1).then((r) => r.target); };
+    assert.equal(await t({ name: 'Google Chrome', browser: 'chrome' }), false);
+    assert.equal(await t({ name: 'Microsoft Edge', browser: 'edge' }), true);
+    assert.equal(await t({ name: 'Slack', browser: null }), false);
+    assert.equal(await t(null), true); // unknown process: play safe
+  } finally { settings.chromeOnly = false; delete settings.browsers; proxy.portProc.delete(1); }
+});

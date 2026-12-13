@@ -1,6 +1,7 @@
 // macOS integration: system proxy, which process a connection comes from, pausing Chrome's network process.
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { IDS, browserForApp, outerApp } = require('./browsers');
 
 const run = (cmd, args) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: 10000 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout), stderr: String(stderr) }));
@@ -87,37 +88,38 @@ async function processForPort(clientPort) {
   if (!info) {
     const r = await run('ps', ['-o', 'comm=', '-p', String(pid)]);
     const full = r.stdout.trim();
-    const app = (full.match(/([^/]+)\.app\//) || [])[1];
-    const name = app || full.split('/').pop();
-    info = { pid, name, isChrome: /Google Chrome|Chromium/i.test(full) };
+    const app = outerApp(full);
+    info = { pid, name: app || full.split('/').pop(), browser: browserForApp(app) };
     procCache.set(pid, info);
     if (procCache.size > 500) procCache.delete(procCache.keys().next().value);
   }
   return info;
 }
 
-// ---------- pausing Chrome's network process ----------
+// ---------- pausing the browser's network process ----------
 
-async function chromeNetworkPids() {
+// Network service processes of the given browsers (all known browsers by default)
+async function networkPids(ids = IDS) {
   const { stdout } = await run('ps', ['-axo', 'pid=,stat=,command=']);
   const out = [];
   for (const line of stdout.split('\n')) {
     const m = line.match(/^\s*(\d+)\s+(\S+)\s+(.*)$/);
     if (!m) continue;
     const cmd = m[3];
-    if (/(Google Chrome|Chromium) Helper/.test(cmd) && cmd.includes('network.mojom.NetworkService')) {
-      out.push({ pid: Number(m[1]), stopped: m[2].includes('T') });
-    }
+    if (!cmd.includes('network.mojom.NetworkService')) continue;
+    const browser = browserForApp(outerApp(cmd));
+    if (browser && ids.includes(browser)) out.push({ pid: Number(m[1]), browser, stopped: m[2].includes('T') });
   }
   return out;
 }
 
-async function freezeChrome(freeze) {
-  const pids = await chromeNetworkPids();
+// freeze: pause the selected browsers. Resume always covers every known browser.
+async function freezeBrowsers(freeze, ids = IDS) {
+  const pids = await networkPids(freeze ? ids : IDS);
   for (const p of pids) {
     try { process.kill(p.pid, freeze ? 'SIGSTOP' : 'SIGCONT'); } catch { /* process is gone */ }
   }
   return pids.length;
 }
 
-module.exports = { SystemProxy, processForPort, chromeNetworkPids, freezeChrome };
+module.exports = { SystemProxy, processForPort, networkPids, freezeBrowsers };

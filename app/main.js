@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
-const { SystemProxy, freezeChrome, chromeNetworkPids } = require('./system');
+const { SystemProxy, freezeBrowsers, networkPids } = require('./system');
+const { BROWSERS, IDS } = require('./browsers');
 
 const isMac = process.platform === 'darwin';
 
@@ -16,8 +17,9 @@ const DEFAULTS = {
   port: 8899,
   systemProxy: true,   // point the OS proxy settings at this app
   mitm: true,          // decrypt HTTPS (if the CA is trusted)
-  chromeOnly: true,    // only stop/capture Chrome, other apps pass through untouched
-  freezeOnKill: true,  // also pause Chrome's network process on kill
+  chromeOnly: true,    // only stop/capture the browsers below, other apps pass through untouched
+  browsers: ['chrome'],
+  freezeOnKill: true,  // also pause the browser's network process on kill
   capture: true,
   intercept: false,
   interceptResponses: false,
@@ -38,8 +40,11 @@ let quitting = false;
 let frozenCount = 0;
 
 function loadSettings() {
-  try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), kill: false, intercept: false }; }
-  catch { return { ...DEFAULTS }; }
+  let s;
+  try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), kill: false, intercept: false }; }
+  catch { s = { ...DEFAULTS }; }
+  s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
+  return s;
 }
 
 function saveSettings() {
@@ -83,11 +88,15 @@ async function applySettings(patch) {
     if (S.kill) {
       // Close sockets first, pausing the network process can take a moment on Windows
       await proxy.applyKill();
-      if (S.freezeOnKill) frozenCount = await freezeChrome(true);
+      if (S.freezeOnKill) frozenCount = await freezeBrowsers(true, S.browsers);
     } else {
-      await freezeChrome(false);
+      await freezeBrowsers(false);
       frozenCount = 0;
     }
+  } else if (S.kill && String(S.browsers) !== String(prev.browsers)) {
+    // Browser list changed while stopped: stop the new ones too
+    await proxy.applyKill();
+    if (S.freezeOnKill) frozenCount = await freezeBrowsers(true, S.browsers);
   }
   if (!S.intercept && prev.intercept) {
     for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' });
@@ -172,7 +181,10 @@ async function handle(msg) {
       refreshUi();
       return proxy.caTrusted;
     case 'revealCA': return shell.showItemInFolder(ca.certPath);
-    case 'chromeInfo': return chromeNetworkPids();
+    case 'browsers': {
+      const running = new Set((await networkPids()).map((p) => p.browser));
+      return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
+    }
     default: throw new Error(`Unknown command: ${msg.cmd}`);
   }
 }
@@ -180,7 +192,7 @@ async function handle(msg) {
 // ---------- lifecycle ----------
 
 async function cleanup() {
-  try { await freezeChrome(false); } catch {}
+  try { await freezeBrowsers(false); } catch {}
   try { await sysProxy.restore(); } catch {}
   proxy?.stop();
 }
@@ -196,7 +208,7 @@ app.whenReady().then(async () => {
   sysProxy = new SystemProxy(path.join(dir, 'saved-proxy.json'));
   sysProxy.ourPort = S.port;
   await sysProxy.recover();
-  await freezeChrome(false); // in case the last run left Chrome paused
+  await freezeBrowsers(false); // in case the last run left a browser paused
 
   ca = new CertAuthority(path.join(dir, 'ca'));
   proxy = new InterceptProxy({ ca, settings: S });

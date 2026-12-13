@@ -117,6 +117,7 @@ async function init() {
   const snap = await call('snapshot');
   for (const it of snap.queue) queue.set(it.id, it);
   renderStatus(snap.status);
+  await loadBrowsers();
   fillSettingsForm();
   renderQueue();
   addHistory(snap.history);
@@ -135,7 +136,7 @@ function renderStatus(s) {
   document.body.classList.toggle('killed', !!S.kill);
   $('btnKill').classList.toggle('on', !!S.kill);
   $('killLabel').textContent = S.kill ? 'Stopped' : 'Kill switch';
-  $('killHint').textContent = S.kill ? 'Click to release' : 'Stop all Chrome requests';
+  $('killHint').textContent = S.kill ? 'Click to release' : 'Stop all browser requests';
   $('killKey').textContent = key;
   $('killKey').classList.toggle('hidden', !key);
   $('killBar').classList.toggle('hidden', !S.kill);
@@ -159,7 +160,7 @@ function renderStatus(s) {
   let msg = '';
   let action = null;
   if (!s.systemProxy) {
-    msg = 'System proxy is off, so Chrome traffic is not coming through StopMyReq.';
+    msg = 'System proxy is off, so browser traffic is not coming through StopMyReq.';
     action = ['Turn on', () => set({ systemProxy: true })];
   } else if (S.mitm && !s.caTrusted) {
     msg = 'HTTPS content is hidden because the certificate is not trusted yet. The kill switch still works.';
@@ -190,7 +191,10 @@ for (const b of document.querySelectorAll('nav button')) {
 function showTab(name) {
   document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === name));
-  if (name === 'settings' && !settingsDirty()) fillSettingsForm();
+  if (name === 'settings') {
+    if (!settingsDirty()) fillSettingsForm();
+    loadBrowsers();
+  }
 }
 const activeTab = () => document.querySelector('.tab.active').id;
 
@@ -201,8 +205,8 @@ function renderQueueEmpty() {
   $('qEmpty').classList.toggle('hidden', queue.size > 0);
   $('qEmptyTitle').textContent = on ? 'Waiting for requests' : 'Intercept is off';
   $('qEmptyText').textContent = on
-    ? 'Requests from Chrome will stop here until you forward or drop them.'
-    : 'Turn it on to hold Chrome requests here before they are sent.';
+    ? 'Browser requests will stop here until you forward or drop them.'
+    : 'Turn it on to hold browser requests here before they are sent.';
   $('qEmptyBtn').classList.toggle('hidden', on);
 }
 $('qEmptyBtn').onclick = () => set({ intercept: true });
@@ -455,12 +459,53 @@ const FIELDS = {
   sShortcut: ['killShortcut', 'text'], sLimit: ['historyLimit', 'num'], sPort: ['port', 'num'],
 };
 
+// ---------- browsers ----------
+
+let browserList = [];
+
+function renderBrowsers() {
+  const grid = $('sBrowsers');
+  const checked = new Set([...grid.querySelectorAll('input:checked')].map((i) => i.value));
+  const first = !grid.children.length;
+  grid.innerHTML = '';
+  for (const b of browserList) {
+    const item = el('label', `bitem${b.supported ? '' : ' off'}`);
+    const box = el('input');
+    box.type = 'checkbox';
+    box.value = b.id;
+    box.disabled = !b.supported;
+    box.checked = first ? (st.settings.browsers || []).includes(b.id) : checked.has(b.id);
+    const led = el('span', `led${b.running ? ' on' : ''}`);
+    led.title = b.running ? 'Running' : 'Not running';
+    item.title = b.supported ? '' : 'On Windows Chromium runs as chrome.exe, so pick Google Chrome';
+    box.onchange = () => { item.classList.toggle('on', box.checked); updateSaveBar(); };
+    item.classList.toggle('on', box.checked);
+    item.append(box, el('span', 'bname', b.name), led, el('small', '', b.running ? 'running' : ''));
+    grid.append(item);
+  }
+}
+
+function setBrowserChecks(ids) {
+  for (const box of $('sBrowsers').querySelectorAll('input')) {
+    box.checked = ids.includes(box.value);
+    box.parentElement.classList.toggle('on', box.checked);
+  }
+}
+
+const browserChecks = () => [...$('sBrowsers').querySelectorAll('input:checked')].map((i) => i.value);
+
+async function loadBrowsers() {
+  try { browserList = await call('browsers'); renderBrowsers(); } catch (e) { toast(e.message, 'error'); }
+}
+$('btnBrowsersRefresh').onclick = loadBrowsers;
+
 function fillSettingsForm() {
   const S = st.settings;
   for (const [id, [key, type]] of Object.entries(FIELDS)) {
     if (type === 'check') $(id).checked = !!S[key];
     else $(id).value = S[key] ?? '';
   }
+  setBrowserChecks(S.browsers || []);
   validateRegex();
   updateSaveBar();
 }
@@ -472,6 +517,7 @@ function formValues() {
     else if (type === 'num') out[key] = Number($(id).value);
     else out[key] = $(id).value.trim();
   }
+  out.browsers = browserChecks();
   out.historyLimit = Math.max(100, out.historyLimit || 5000);
   out.port = out.port >= 1024 && out.port <= 65535 ? out.port : 8899;
   return out;
@@ -479,7 +525,7 @@ function formValues() {
 
 function settingsDirty() {
   const v = formValues();
-  return Object.keys(v).some((k) => v[k] !== st.settings[k]);
+  return Object.keys(v).some((k) => JSON.stringify(v[k]) !== JSON.stringify(st.settings[k]));
 }
 
 function validateRegex() {
@@ -499,7 +545,9 @@ function updateSaveBar() {
   const valid = validateRegex();
   $('btnSave').disabled = !dirty || !valid;
   $('btnRevert').disabled = !dirty;
-  $('sInfo').textContent = !valid ? 'Fix the errors above' : dirty ? 'Unsaved changes' : 'No changes';
+  const noBrowser = $('sChromeOnly').checked && !browserChecks().length;
+  $('btnSave').disabled ||= noBrowser;
+  $('sInfo').textContent = !valid ? 'Fix the errors above' : noBrowser ? 'Pick at least one browser' : dirty ? 'Unsaved changes' : 'No changes';
   document.querySelector('.savebar').classList.toggle('dirty', dirty);
 }
 

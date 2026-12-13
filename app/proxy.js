@@ -106,11 +106,11 @@ class InterceptProxy extends EventEmitter {
     sock.on('error', () => {});
   }
 
-  // Is this connection from the target (Chrome)? If the process is unknown, play safe and treat it as a target.
+  // Is this connection from one of the selected browsers? If the process is unknown, play safe and treat it as a target.
   async isTarget(port) {
     if (!this.S.chromeOnly) return { target: true, proc: null };
     const proc = await (this.portProc.get(port) || Promise.resolve(null));
-    return { target: !proc || proc.isChrome, proc };
+    return { target: !proc || (!!proc.browser && (this.S.browsers || ['chrome']).includes(proc.browser)), proc };
   }
 
   inScope(url) {

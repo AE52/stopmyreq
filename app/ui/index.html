@@ -47,7 +47,7 @@
         <span class="kill-icon"></span>
         <span class="kill-text">
           <strong id="killLabel">Kill switch</strong>
-          <small id="killHint">Stop all Chrome requests</small>
+          <small id="killHint">Stop all browser requests</small>
         </span>
         <kbd id="killKey"></kbd>
       </button>
@@ -64,7 +64,7 @@
     </header>
 
     <div id="killBar" class="killbar hidden">
-      All Chrome traffic is blocked. Open requests were closed.
+      All browser traffic is blocked. Open requests were closed.
       <button id="btnRelease" class="ghost-light">Release</button>
     </div>
     <div id="banner" class="banner hidden"><span id="bannerText"></span><button id="bannerAction" class="small"></button></div>
@@ -90,7 +90,7 @@
             <div id="qEmpty" class="empty">
               <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-3a2 2 0 0 0-4 0"/></svg>
               <h4 id="qEmptyTitle">Intercept is off</h4>
-              <p id="qEmptyText">Turn it on to hold Chrome requests here before they are sent.</p>
+              <p id="qEmptyText">Turn it on to hold browser requests here before they are sent.</p>
               <button id="qEmptyBtn" class="primary">Turn on intercept</button>
             </div>
           </div>
@@ -135,7 +135,7 @@
             <div id="hEmpty" class="empty">
               <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
               <h4>No requests yet</h4>
-              <p>Use Chrome as usual. Requests will show up here.</p>
+              <p>Use your browser as usual. Requests will show up here.</p>
             </div>
           </div>
           <div class="gutter"></div>
@@ -199,15 +199,24 @@ Accept: */*
           </div>
 
           <div class="card">
+            <div class="card-head">
+              <h3>Browsers</h3>
+              <button id="btnBrowsersRefresh" class="icon-btn" title="Check which browsers are running">Refresh</button>
+            </div>
+            <p class="desc">Requests from the browsers you pick are stopped, intercepted and recorded.</p>
+            <div id="sBrowsers" class="browser-grid"></div>
+            <label class="opt"><input type="checkbox" id="sChromeOnly"><span class="track"></span>
+              <span><b>Only these browsers</b><small>Turn off to also stop and record other apps that use the system proxy.</small></span></label>
+          </div>
+
+          <div class="card">
             <h3>Behaviour</h3>
             <label class="opt"><input type="checkbox" id="sSystemProxy"><span class="track"></span>
-              <span><b>Use as system proxy</b><small>Open Chrome windows switch over right away. Old settings are restored on quit.</small></span></label>
+              <span><b>Use as system proxy</b><small>Open browser windows switch over right away. Old settings are restored on quit.</small></span></label>
             <label class="opt"><input type="checkbox" id="sMitm"><span class="track"></span>
               <span><b>Decrypt HTTPS</b><small>Needs the trusted certificate above. Off means only host names are shown.</small></span></label>
-            <label class="opt"><input type="checkbox" id="sChromeOnly"><span class="track"></span>
-              <span><b>Chrome only</b><small>Traffic from other apps passes through untouched.</small></span></label>
             <label class="opt"><input type="checkbox" id="sFreeze"><span class="track"></span>
-              <span><b>Pause Chrome's network process on kill</b><small>Also stops connections that were open before the app started, like WebSockets.</small></span></label>
+              <span><b>Pause the browser's network process on kill</b><small>Also stops connections that were open before the app started, like WebSockets.</small></span></label>
           </div>
 
           <div class="card">

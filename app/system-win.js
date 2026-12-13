@@ -1,7 +1,8 @@
 // Windows integration: system proxy (registry), which process a connection comes from,
-// pausing Chrome's network process.
+// pausing the browser's network process.
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { BROWSERS, IDS, browserForExe } = require('./browsers');
 
 const run = (cmd, args, timeout = 15000) => new Promise((resolve) => {
   execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
@@ -69,7 +70,7 @@ class SystemProxy {
 
 // ---------- client port -> process ----------
 
-const procCache = new Map(); // pid -> { pid, name, isChrome }
+const procCache = new Map(); // pid -> { pid, name, browser }
 let pending = new Map();     // port -> [resolve]
 let timer = null;
 
@@ -95,7 +96,7 @@ async function flush() {
       const pid = Number(m[2]);
       if (!unknown.includes(pid)) continue;
       const name = m[1].replace(/\.exe$/i, '');
-      procCache.set(pid, { pid, name, isChrome: /^(chrome|chromium)$/i.test(name) });
+      procCache.set(pid, { pid, name, browser: browserForExe(name) });
     }
     while (procCache.size > 500) procCache.delete(procCache.keys().next().value);
   }
@@ -116,24 +117,37 @@ function processForPort(clientPort) {
   });
 }
 
-// ---------- pausing Chrome's network process ----------
+// ---------- pausing the browser's network process ----------
 
 const NT = `Add-Type -Namespace SMR -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);' | Out-Null`;
-const FIND = `$ids = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*network.mojom.NetworkService*' } | ForEach-Object { $_.ProcessId })`;
 
-async function chromeNetworkPids() {
-  const { stdout } = await ps(`${FIND}\n$ids -join ','`);
-  return stdout.trim().split(',').filter(Boolean).map((p) => ({ pid: Number(p), stopped: false }));
+// Sets $procs to the network service processes of the given browsers
+function findScript(ids) {
+  const exes = BROWSERS.filter((b) => ids.includes(b.id)).flatMap((b) => b.win.map((n) => `Name='${n}.exe'`));
+  return `$procs = @(Get-CimInstance Win32_Process -Filter "${exes.join(' OR ') || "Name=''"}" | Where-Object { $_.CommandLine -like '*network.mojom.NetworkService*' })`;
 }
 
-async function freezeChrome(freeze) {
+// Network service processes of the given browsers (all known browsers by default)
+async function networkPids(ids = IDS) {
+  const { stdout } = await ps(`${findScript(ids)}
+$procs | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`);
+  const out = [];
+  for (const line of stdout.split('\n')) {
+    const m = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (m) out.push({ pid: Number(m[1]), browser: browserForExe(m[2]), stopped: false });
+  }
+  return out;
+}
+
+// freeze: pause the selected browsers. Resume always covers every known browser.
+async function freezeBrowsers(freeze, ids = IDS) {
   // Suspend counts stack on Windows, so resume a few times to be sure
   const action = freeze ? '[SMR.Nt]::NtSuspendProcess($p.Handle) | Out-Null' : '1..5 | ForEach-Object { [SMR.Nt]::NtResumeProcess($p.Handle) | Out-Null }';
   const { stdout } = await ps(`${NT}
-${FIND}
-foreach ($id in $ids) { try { $p = [Diagnostics.Process]::GetProcessById($id); ${action} } catch {} }
-$ids.Count`);
+${findScript(freeze ? ids : IDS)}
+foreach ($c in $procs) { try { $p = [Diagnostics.Process]::GetProcessById($c.ProcessId); ${action} } catch {} }
+$procs.Count`);
   return Number(stdout.trim()) || 0;
 }
 
-module.exports = { SystemProxy, processForPort, chromeNetworkPids, freezeChrome };
+module.exports = { SystemProxy, processForPort, networkPids, freezeBrowsers };
