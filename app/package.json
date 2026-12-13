@@ -16,7 +16,8 @@
     "start": "electron .",
     "dist": "electron-builder --mac --win",
     "dist:mac": "electron-builder --mac",
-    "dist:win": "electron-builder --win"
+    "dist:win": "electron-builder --win",
+    "test": "node --test test/"
   },
   "build": {
     "appId": "com.ae52.stopmyreq",

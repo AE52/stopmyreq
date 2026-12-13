@@ -1,0 +1,123 @@
+// Runs the proxy in process against a local server. No system proxy, no CA, no browser.
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+const net = require('net');
+const { InterceptProxy } = require('../proxy');
+
+let origin, originPort, proxy, settings;
+const seen = [];
+
+test.before(async () => {
+  origin = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });
+      if (req.url === '/big') { res.end(Buffer.alloc(3 * 1024 * 1024, 97)); return; }
+      res.setHeader('content-type', 'text/plain');
+      res.end(`hello ${req.url}`);
+    });
+  });
+  await new Promise((r) => origin.listen(0, '127.0.0.1', r));
+  originPort = origin.address().port;
+
+  settings = { chromeOnly: false, capture: true, intercept: false, interceptResponses: false, kill: false,
+    mitm: false, scope: '', exclude: '', historyLimit: 100 };
+  proxy = new InterceptProxy({ ca: {}, settings });
+  await proxy.start(0);
+});
+
+test.after(() => { proxy.stop(); origin.close(); });
+
+// http.request through the proxy with an absolute URL
+function viaProxy(path, { method = 'GET', body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.server.address().port, method,
+      path: `http://127.0.0.1:${originPort}${path}`, headers: { host: `127.0.0.1:${originPort}`, connection: 'close' } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const tick = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+
+test('forwards and records', async () => {
+  const r = await viaProxy('/a?x=1');
+  assert.equal(r.status, 200);
+  assert.equal(r.body, 'hello /a?x=1');
+  await tick();
+  const e = [...proxy.history.values()].pop();
+  assert.equal(e.status, 200);
+  assert.equal(e.method, 'GET');
+  assert.ok(e.done);
+});
+
+test('kill switch blocks requests and tunnels', async () => {
+  settings.kill = true;
+  try {
+    const r = await viaProxy('/blocked');
+    assert.equal(r.status, 503);
+    assert.ok(!seen.some((s) => s.url === '/blocked'));
+
+    const reply = await new Promise((resolve) => {
+      const s = net.connect(proxy.server.address().port, '127.0.0.1', () => s.write('CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n'));
+      let buf = '';
+      s.on('data', (d) => { buf += d; });
+      s.on('close', () => resolve(buf));
+    });
+    assert.match(reply, /^HTTP\/1.1 503/);
+  } finally { settings.kill = false; }
+});
+
+test('intercept can edit a request before it is sent', async () => {
+  settings.intercept = true;
+  proxy.once('queue-add', (item) => {
+    assert.equal(item.stage, 'request');
+    const edited = item.raw.replace('/orig', '/edited').replace(/\n\n$/, '\nX-Test: 1\n\n');
+    proxy.decide(item.id, { action: 'forward', raw: edited });
+  });
+  try {
+    const r = await viaProxy('/orig');
+    assert.equal(r.body, 'hello /edited');
+    const s = seen.find((x) => x.url === '/edited');
+    assert.equal(s.headers['x-test'], '1');
+    await tick();
+    assert.ok([...proxy.history.values()].pop().edited);
+  } finally { settings.intercept = false; }
+});
+
+test('dropped requests never reach the server', async () => {
+  settings.intercept = true;
+  proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'drop' }));
+  try {
+    await assert.rejects(viaProxy('/dropme'));
+    assert.ok(!seen.some((s) => s.url === '/dropme'));
+  } finally { settings.intercept = false; }
+});
+
+test('large bodies are stored truncated', async () => {
+  const r = await viaProxy('/big', { method: 'POST', body: Buffer.alloc(3 * 1024 * 1024, 98) });
+  assert.equal(r.body.length, 3 * 1024 * 1024);
+  assert.equal(seen.find((s) => s.url === '/big').body.length, 3 * 1024 * 1024);
+  await tick();
+  const e = [...proxy.history.values()].pop();
+  assert.equal(e.size, 3 * 1024 * 1024);
+  assert.ok(e.reqTruncated && e.resTruncated);
+  assert.equal(e.reqBody.length, 2 * 1024 * 1024);
+  assert.equal(proxy.histBytes, [...proxy.history.values()].reduce((n, x) => n + (x.reqBody?.length || 0) + (x.resBody?.length || 0), 0));
+});
+
+test('history limit drops the oldest entries', async () => {
+  settings.historyLimit = 3;
+  try {
+    for (let i = 0; i < 5; i++) await viaProxy(`/n${i}`);
+    await tick();
+    assert.equal(proxy.history.size, 3);
+    assert.deepEqual([...proxy.history.values()].map((e) => new URL(e.url).pathname), ['/n2', '/n3', '/n4']);
+  } finally { settings.historyLimit = 100; }
+});
