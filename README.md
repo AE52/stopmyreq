@@ -84,7 +84,7 @@ Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta
 
 - Açılınca sistem proxy'sini `127.0.0.1:8899` yapar, kapanınca eski ayarları geri yükler.
 - **Kill switch** (`Cmd+Shift+9` / `Ctrl+Shift+9`): seçili tarayıcılardan gelen tüm istekleri keser. İstersen tarayıcının ağ sürecini de dondurur.
-- Hangi tarayıcıların durdurulacağını **Settings → Browsers** bölümünden seçebilirsin.
+- Hangi tarayıcıların durdurulacağını **Settings → Browsers** bölümünden seçebilirsin. Şimdilik sadece Chrome'da test edildi, diğerleri aynı Chromium yapısını kullanıyor.
 - **Intercept**, **History** ve **Repeater** sekmeleriyle istekleri tutabilir, düzenleyip tekrar gönderebilirsin. History'deki bir isteği cURL olarak kopyalayabilir, listeyi HAR dosyası olarak kaydedebilirsin.
 - HTTPS içeriğini görmek için **Settings → Trust certificate**.
 - Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur.
