@@ -8,6 +8,7 @@ const R = require('./raw');
 const X = require('./export');
 const { Scope } = require('./scope');
 const { Replacer, MAX_REPLACE_BODY } = require('./rules');
+const { MAX_SCRIPT_BODY } = require('./scripts');
 const W = require('./ws');
 const { COLORS } = require('./project');
 const { processForPort } = require('./system');
@@ -208,6 +209,7 @@ class InterceptProxy extends EventEmitter {
     this.histBytes = 0;
     this.dirty = new Set();
     this.timer = null;
+    this.scripts = null; // set by tools.js, see scripts.js
   }
 
   // ---------- start ----------
@@ -574,12 +576,14 @@ class InterceptProxy extends EventEmitter {
     // Big and open-ended uploads are streamed (body stays null) unless something here needs all of it
     const length = req.headers['content-length'];
     const scoped = this.scope.matches(url);
+    const scripted = target && !!this.scripts?.wants('request', url);
+    const ruledBody = target && this.replacer.wantsRequestBody(scoped);
     let body = null;
     let head = [];
     try {
       if (length == null && !req.headers['transfer-encoding']) body = Buffer.alloc(0);
       else if (intercepted || Number(length) <= SMALL_BODY) body = await collect(req);
-      else if (target && this.replacer.wantsRequestBody(scoped)) ({ body = null, head = [] } = await readUpTo(req, MAX_REPLACE_BODY));
+      else if (ruledBody || scripted) ({ body = null, head = [] } = await readUpTo(req, ruledBody ? MAX_REPLACE_BODY : MAX_SCRIPT_BODY));
     } catch { return; }
     let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
     let method = req.method;
@@ -592,6 +596,18 @@ class InterceptProxy extends EventEmitter {
       this.keepOriginal(entry, 'origReq', { method, url, headers, body }, ruled.hits);
       ({ url: reqUrl, headers, body } = ruled);
       if (entry) this.patchHistory(entry, { url: reqUrl, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) });
+    }
+
+    const ran = scripted && await this.scripts.request({ method, url: reqUrl, headers, body });
+    if (ran) {
+      this.keepOriginal(entry, 'origReq', { method, url: reqUrl, headers, body }, ran.hits);
+      ({ method, url: reqUrl, headers, body } = ran);
+      if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) });
+    }
+    // The script took a moment: the kill switch may be on now, or the browser gone
+    if (scripted && (ran?.dropped || this.S.kill || req.socket.destroyed)) {
+      if (entry) this.patchHistory(entry, { error: this.S.kill ? 'KILL SWITCH' : ran?.dropped ? `Dropped by ${ran.dropped}` : 'Closed by the browser', done: true });
+      return req.socket.destroy();
     }
 
     // Intercept (request stage)
@@ -693,7 +709,7 @@ class InterceptProxy extends EventEmitter {
     });
   }
 
-  async onResponse({ method, url, target, entry, res, intercepted, scoped }, ur, ms) {
+  async onResponse({ method, url, headers: reqHeaders, target, entry, res, intercepted, scoped }, ur, ms) {
     let status = ur.statusCode;
     let statusText = ur.statusMessage;
     let headers = R.pairsFromRaw(ur.rawHeaders);
@@ -703,8 +719,10 @@ class InterceptProxy extends EventEmitter {
     const rules = target ? this.replacer : null;
     let body = null; // null: streamed
     let head = [];
-    if (hold || rules?.wantsResponseBody(scoped, { method, status, headers })) {
-      ({ body = null, head = [] } = await readUpTo(ur, hold ? Infinity : MAX_REPLACE_BODY));
+    const scripted = target && !!this.scripts?.wants('response', url);
+    const ruledBody = rules?.wantsResponseBody(scoped, { method, status, headers });
+    if (hold || ruledBody || (scripted && this.scripts.readsResponse({ method, status, headers }))) {
+      ({ body = null, head = [] } = await readUpTo(ur, hold ? Infinity : ruledBody ? MAX_REPLACE_BODY : MAX_SCRIPT_BODY));
     }
     let resized = hold;
 
@@ -714,6 +732,22 @@ class InterceptProxy extends EventEmitter {
       resized ||= ruled.body !== body;
       ({ status, statusText, headers, body } = ruled);
       if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers });
+    }
+
+    const ran = scripted && await this.scripts.response({ status, statusText, headers, body }, { method, url, headers: reqHeaders });
+    if (ran) {
+      this.keepOriginal(entry, 'origRes', { status, statusText, headers, body }, ran.hits);
+      resized ||= ran.body !== body;
+      ({ status, statusText, headers, body } = ran);
+      if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers, ...(ran.dropped ? { error: `Dropped by ${ran.dropped}`, done: true } : {}) });
+    }
+    if (scripted) {
+      if (res.destroyed) return; // its close handler has done the rest
+      if (ran?.dropped || (!body && ur.destroyed && !ur.complete)) {
+        if (entry && !entry.done) this.patchHistory(entry, { error: 'The server closed the connection', done: true });
+        ur.destroy();
+        return res.destroy();
+      }
     }
 
     if (hold) {

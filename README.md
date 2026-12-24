@@ -1,7 +1,7 @@
 # StopMyReq
 
 A small desktop app for macOS and Windows that stops requests from your open browser windows with one key.
-Works with Chrome, Edge, Brave, Arc, Vivaldi and Opera. No browser restart, no extension. It is also an intercepting proxy with the tools you need to test your own web apps: rules, a request runner, security checks, WebSocket messages and more.
+Works with Chrome, Edge, Brave, Arc, Vivaldi, Opera, Firefox and, on macOS, Safari. No browser restart, no extension. It is also an intercepting proxy with the tools you need to test your own web apps: rules, a request runner, security checks, WebSocket messages and more.
 
 [Türkçe](#türkçe)
 
@@ -53,6 +53,7 @@ npm start
 - **Converter**: chain steps such as URL, Base64, hex, gzip, JWT and hashes. It suggests likely encodings.
 - **Token test**: check how random session tokens look.
 - **Checks**: passive checks point out missing headers, weak cookies, open CORS and leaked secrets without sending anything. Active checks look for reflected input, SQL errors, open redirects and path problems. Export the findings as HTML or JSON.
+- **Scripts**: change requests and responses, or add notes to findings, with a few lines of your own JavaScript. Scripts are off until you turn them on, run in a closed process without network or file access, and are stopped after one second.
 - **Projects**: save everything as one file and open it later. HAR files can be imported.
 
 ![Findings in StopMyReq](docs/checks.png)
@@ -86,7 +87,9 @@ The server only listens on `127.0.0.1` and needs the token. It is off by default
 
 - Connections opened before the app started do not go through the proxy. The "pause network process" option stops those too.
 - If the browser skips the system proxy (`--proxy-server`, a proxy extension or a company policy), nothing reaches the app.
-- Firefox and Safari are not supported for now.
+- Firefox has its own certificate and proxy settings. **Settings → HTTPS certificate** lists the steps.
+- Firefox windows freeze while the kill switch pauses the network process, because Firefox has no separate one. They continue when you release it.
+- Safari support is new. It was tested with a small WebKit app, not with Safari itself. If StopMyReq can't tell which network process belongs to Safari, it pauses nothing and says so in Settings.
 
 ## Building
 
@@ -107,7 +110,7 @@ Without them the Mac app gets an ad-hoc signature and the Windows build is unsig
 ## Türkçe
 
 Açık tarayıcı pencerelerindeki istekleri tek tuşla durduran küçük bir macOS ve Windows uygulaması.
-Chrome, Edge, Brave, Arc, Vivaldi ve Opera ile çalışır. Tarayıcıyı yeniden başlatmak ya da eklenti kurmak gerekmez. Kendi web uygulamalarını test etmek için de kullanılabilir: kurallar, toplu istek çalıştırıcı, güvenlik kontrolleri, WebSocket mesajları ve daha fazlası.
+Chrome, Edge, Brave, Arc, Vivaldi, Opera, Firefox ve macOS'ta Safari ile çalışır. Tarayıcıyı yeniden başlatmak ya da eklenti kurmak gerekmez. Kendi web uygulamalarını test etmek için de kullanılabilir: kurallar, toplu istek çalıştırıcı, güvenlik kontrolleri, WebSocket mesajları ve daha fazlası.
 
 **Kurulum:** [Releases](https://github.com/AE52/stopmyreq/releases) sayfasından sistemine uygun dosyayı indir. Mac için `mac-arm64` ya da `mac-x64` zip'ini, Windows için `Setup-x64` ya da `Setup-arm64` kurulum dosyasını seç.
 Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta uyarı çıkar:
@@ -123,7 +126,8 @@ Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta
 - **Intercept**, **History** ve **Repeater** sekmeleriyle istekleri tutabilir, düzenleyip tekrar gönderebilirsin. History'deki bir isteği cURL olarak kopyalayabilir, listeyi HAR dosyası olarak kaydedebilirsin.
 - **Sites, Rules, Runner, Compare, Converter, Token test, Checks:** kapsam ve site haritası, otomatik değiştirme kuralları, toplu istek, karşılaştırma, dönüştürücü, token testi, pasif ve aktif güvenlik kontrolleri. Hepsini tek bir proje dosyasına kaydedebilirsin.
 - Runner, token toplama ve aktif kontroller yalnızca kapsamdaki adreslere istek gönderir. Aktif kontroller her açılışta kapalıdır ve her adres için onay ister. Yalnızca sana ait ya da test izni aldığın sistemlerde kullan.
-- HTTPS içeriğini görmek için **Settings → Trust certificate**.
+- **Scripts:** istekleri ve yanıtları kendi yazdığın JavaScript ile değiştirebilirsin. Betikler sen açana kadar kapalıdır; ağa ve dosyalara erişemez.
+- HTTPS içeriğini görmek için **Settings → Trust certificate**. Firefox için gereken ek adımlar da orada yazıyor.
 - **Claude Code / MCP:** **Settings → AI (MCP)** bölümünden MCP sunucusunu aç, **Copy command** ile kopyaladığın `claude mcp add ...` komutunu terminalde çalıştır. Sonra Claude'a "hata veren istekleri listele" ya da "kill switch'i aç" gibi şeyler sorabilirsin. Sunucu sadece bu bilgisayardan ve token ile erişilebilir, varsayılan olarak kapalıdır. Yapay zeka kaydedilen her şeyi (cookie ve token'lar dahil) görebilir.
 - Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur.
 

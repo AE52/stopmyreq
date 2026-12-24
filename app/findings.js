@@ -4,6 +4,8 @@ const { EventEmitter } = require('events');
 const SEVERITIES = ['high', 'medium', 'low', 'info'];
 const MAX_FINDINGS = 2000;
 const MAX_URLS = 5;
+const MAX_NOTES = 10;
+const KINDS = ['passive', 'active', 'script'];
 const rank = (f) => SEVERITIES.indexOf(f.severity);
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
@@ -42,11 +44,13 @@ class FindingStore extends EventEmitter {
     try { host = new URL(url).host; } catch { return null; }
     const id = `${f.kind}|${f.check}|${host}|${f.key || ''}`;
     let x = this.map.get(id);
+    let fresh = false;
     if (!x) {
       if (this.map.size >= this.max) { this.dropped++; this.changed(); return null; }
       x = { id: ++this.seq, kind: f.kind, check: f.check, severity: f.severity, title: f.title, host,
         evidence: clip(f.evidence, 500), advice: f.advice, key: f.key || '', count: 0, urls: [], entries: [], first: Date.now() };
       this.map.set(id, x);
+      fresh = true;
     }
     x.count++;
     x.last = Date.now();
@@ -56,7 +60,16 @@ class FindingStore extends EventEmitter {
       if (entryId) x.entries.push(entryId);
     }
     this.changed();
+    if (fresh) this.emit('new', x, url, entryId);
     return x;
+  }
+
+  // Text a script adds to a finding
+  note(x, by, text) {
+    x.notes ??= [];
+    if (x.notes.length >= MAX_NOTES || x.notes.some((n) => n.by === by && n.text === text)) return;
+    x.notes.push({ by, text });
+    this.changed();
   }
 
   changed() {
@@ -78,10 +91,12 @@ class FindingStore extends EventEmitter {
     for (const f of Array.isArray(items) ? items : []) {
       if (!f || !SEVERITIES.includes(f.severity) || !text(f.host, 300) || !text(f.check, 50) || !text(f.title, 500)) continue;
       if (this.map.size >= this.max) { this.dropped++; continue; }
-      const x = { id: ++this.seq, kind: f.kind === 'active' ? 'active' : 'passive', check: text(f.check, 50), severity: f.severity, title: text(f.title, 500), host: text(f.host, 300),
+      const x = { id: ++this.seq, kind: KINDS.includes(f.kind) ? f.kind : 'passive', check: text(f.check, 50), severity: f.severity, title: text(f.title, 500), host: text(f.host, 300),
         evidence: text(f.evidence, 500), advice: text(f.advice, 1000), key: text(f.key, 2000), count: Number.isSafeInteger(f.count) && f.count > 0 ? f.count : 1,
         urls: (Array.isArray(f.urls) ? f.urls : []).slice(0, MAX_URLS).map((u) => text(u, 300)),
         entries: (Array.isArray(f.entries) ? f.entries : []).slice(0, MAX_URLS).map((n) => (Number.isSafeInteger(n) ? n : 0)), first: time(f.first), last: time(f.last) };
+      const notes = (Array.isArray(f.notes) ? f.notes : []).slice(0, MAX_NOTES).map((n) => ({ by: text(n?.by, 100), text: text(n?.text, 500) })).filter((n) => n.text);
+      if (notes.length) x.notes = notes;
       this.map.set(`${x.kind}|${x.check}|${x.host}|${x.key}`, x);
     }
     this.changed();
@@ -111,8 +126,8 @@ function toJson(list, version) {
   return JSON.stringify({
     tool: 'StopMyReq', version: version || '', created: new Date().toISOString(), note: NOTE,
     hosts: [...byHost(list)].map(([host, items]) => ({ host,
-      findings: items.map(({ kind, check, severity, title, evidence, advice, count, urls, first, last }) => ({
-        kind, check, severity, title, evidence, advice, count, urls, first: new Date(first).toISOString(), last: new Date(last).toISOString() })) })),
+      findings: items.map(({ kind, check, severity, title, evidence, advice, notes, count, urls, first, last }) => ({
+        kind, check, severity, title, evidence, advice, notes, count, urls, first: new Date(first).toISOString(), last: new Date(last).toISOString() })) })),
   }, null, 2);
 }
 
@@ -122,7 +137,8 @@ function toHtml(list, version) {
   const totals = SEVERITIES.map((s) => `${list.filter((f) => f.severity === s).length} ${s}`).join(', ');
   const item = (f) => `<article class="${esc(f.severity)}"><h3><span>${esc(f.severity)}</span>${esc(f.title)}</h3>
 <p>${esc(f.advice)}</p><pre>${esc(f.evidence)}</pre>
-<p class="dim">Seen ${f.count} time${f.count === 1 ? '' : 's'}, ${f.kind === 'active' ? 'active' : 'passive'} check</p>
+${(f.notes || []).map((n) => `<p>${esc(n.by)}: ${esc(n.text)}</p>`).join('')}
+<p class="dim">Seen ${f.count} time${f.count === 1 ? '' : 's'}, ${f.kind === 'script' ? 'added by a script' : `${esc(f.kind)} check`}</p>
 <ul>${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}</ul></article>`;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

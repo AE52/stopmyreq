@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
-const { SystemProxy, freezeBrowsers, networkPids } = require('./system');
+const { SystemProxy, freezeBrowsers: pauseBrowsers, inspect } = require('./system');
 const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
@@ -13,8 +13,14 @@ const { Tools } = require('./tools');
 const { migrateScope, cleanRules } = require('./scope');
 const { cleanRules: cleanReplaceRules } = require('./rules');
 const { trafficCommands } = require('./traffic');
+const { cleanScripts } = require('./scripts');
+const { createScriptWindow } = require('./script-window');
 
 const isMac = process.platform === 'darwin';
+
+// Testing: leave OS settings and other processes alone
+const HANDS_OFF = !!process.env.SMR_NO_SYSPROXY;
+const freezeBrowsers = HANDS_OFF ? async () => 0 : pauseBrowsers;
 
 // A second copy would undo the first one's proxy settings, so only allow one
 const gotLock = app.requestSingleInstanceLock();
@@ -37,6 +43,7 @@ const DEFAULTS = {
   interceptInScope: false,
   captureInScope: false,
   replaceRules: [],    // match and replace, see rules.js
+  scripts: [],         // see scripts.js
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
@@ -63,6 +70,7 @@ function loadSettings() {
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
   s.scopeRules = cleanRules(s.scopeRules);
   s.replaceRules = cleanReplaceRules(s.replaceRules);
+  s.scripts = cleanScripts(s.scripts);
   return s;
 }
 
@@ -77,8 +85,9 @@ function send(msg) {
 }
 
 function status() {
+  const { scripts, ...settings } = S; // the window asks for scripts itself, and MCP does not get them
   return {
-    type: 'status', settings: { ...S }, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
+    type: 'status', settings, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
     port: proxy?.port || S.port, listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
     caPath: ca?.certPath,
     mcp: { running: !!mcp?.running, port: mcp?.port || S.mcpPort, error: mcp?.error || '' },
@@ -277,8 +286,8 @@ async function handle(msg) {
       return proxy.caTrusted;
     case 'revealCA': return shell.showItemInFolder(ca.certPath);
     case 'browsers': {
-      const running = new Set((await networkPids()).map((p) => p.browser));
-      return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
+      const { running, unsure } = await inspect();
+      return BROWSERS.filter((b) => isMac || !b.macOnly).map((b) => ({ id: b.id, name: b.name, running: running.includes(b.id), unsure: unsure.includes(b.id), supported: isMac || b.win.length > 0 }));
     }
     default:
       if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
@@ -305,7 +314,7 @@ app.whenReady().then(async () => {
   const dir = app.getPath('userData');
   settingsFile = path.join(dir, 'settings.json');
   S = loadSettings();
-  if (process.env.SMR_NO_SYSPROXY) S.systemProxy = false; // testing: leave OS settings alone
+  if (HANDS_OFF) S.systemProxy = false;
   sysProxy = new SystemProxy(path.join(dir, 'saved-proxy.json'));
   sysProxy.ourPort = S.port;
   await sysProxy.recover();
@@ -318,7 +327,7 @@ app.whenReady().then(async () => {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
-  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile, setSettings, createRunner: createScriptWindow });
   traffic = trafficCommands({
     proxy, settings: () => S, setSettings, version: app.getVersion(),
     pickSave: async (o) => { const r = await dialog.showSaveDialog(win, o); return r.canceled ? '' : r.filePath; },

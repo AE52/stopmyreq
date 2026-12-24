@@ -160,4 +160,4 @@ const STEP = {
   },
 };
 
-module.exports = { Replacer, cleanRules, ruleError, MAX_REPLACE_BODY };
+module.exports = { Replacer, cleanRules, ruleError, MAX_REPLACE_BODY, FRAMING, LIVE_TYPES };

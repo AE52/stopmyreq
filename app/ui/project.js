@@ -22,6 +22,8 @@ function ask(title, lines, yes) {
   });
 }
 
+window.ask = ask; // also used by scripts.js
+
 let file = '';
 function setFile(f) {
   file = f;
@@ -60,7 +62,8 @@ async function openProject() {
     p.rules ? 'The match and replace rules start to change your traffic right away. Only open files you trust.' : '',
     p.left ? `The oldest ${many(p.left, 'request')} did not fit into the history limit and will be missing.` : '',
     `Your current scope, rules, Repeater tabs, findings, Runner and Token test${p.current ? ` and the ${many(p.current, 'request')} in History` : ''} will be replaced.`,
-    'Runs that are active stop, and active checks are turned off.',
+    p.scripts ? `The file has ${many(p.scripts, 'script')}. ${p.scripts === 1 ? 'It arrives' : 'They arrive'} turned off. Read ${p.scripts === 1 ? 'it' : 'them'} before you turn ${p.scripts === 1 ? 'it' : 'them'} on.` : '',
+    `Runs that are active stop, and active checks are turned off.${p.ownScripts ? ' Your own scripts stay, but are turned off too.' : ''}`,
   ], 'Open project');
   if (!ok) { await call('projectCancel'); return; }
   const r = await call('projectApply');

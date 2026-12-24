@@ -68,7 +68,7 @@ function renderFindings() {
     }
     const row = el('div', `frow${x.id === fSel ? ' sel' : ''}`);
     row.append(el('span', `sev ${x.severity}`, x.severity), el('span', 'ellipsis', x.title));
-    if (x.kind === 'active') row.append(el('span', 'chip', 'active'));
+    if (x.kind !== 'passive') row.append(el('span', 'chip', x.kind));
     row.append(el('span', 'muted fcount', `×${x.count}`));
     row.onclick = () => { fSel = x.id; renderFindings(); };
     list.append(row);
@@ -93,9 +93,13 @@ function renderFinding(x) {
   d.textContent = '';
   if (!x) return;
   const head = el('div', 'fd-head');
-  head.append(el('span', `sev ${x.severity}`, x.severity), el('span', 'muted', x.host), el('span', 'muted', x.kind === 'active' ? 'Active check' : 'Passive check'));
+  head.append(el('span', `sev ${x.severity}`, x.severity), el('span', 'muted', x.host), el('span', 'muted', { active: 'Active check', script: 'Added by a script' }[x.kind] || 'Passive check'));
   d.append(head, el('h3', '', x.title), el('h4', '', 'Evidence'), el('pre', 'cmd', x.evidence), el('h4', '', 'Advice'), el('p', '', x.advice),
     el('h4', '', `Seen ${plural(x.count, 'time')}${x.count > x.urls.length ? ', for example' : ''}`));
+  if (x.notes?.length) {
+    const seen = d.lastChild;
+    seen.before(el('h4', '', 'Notes from scripts'), ...x.notes.map((n) => el('p', '', `${n.by}: ${n.text}`)));
+  }
   x.urls.forEach((u, i) => {
     const row = el('div', 'fd-url');
     row.append(el('code', '', u));

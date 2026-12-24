@@ -11,11 +11,13 @@ const { TokenCollector } = require('./tokens');
 const { analyse } = require('./randomness');
 const { ActiveChecks } = require('./active');
 const { Scope } = require('./scope');
+const { Scripts } = require('./scripts');
 
 const MAX_FILE = 10 * 1024 * 1024;
 
 class Tools {
-  // { dir, proxy, settings, version, send(msg), saveFile({ title, name, ext, text }), openFile({ title, max }) }
+  // { dir, proxy, settings, version, send(msg), saveFile({ title, name, ext, text }), openFile({ title, max }),
+  //   setSettings(patch), createRunner: see scripts.js }
   constructor(ctx) {
     this.ctx = ctx;
     const { proxy } = ctx;
@@ -28,6 +30,12 @@ class Tools {
     proxy.on('history', (items) => { for (const h of items) if (h.done) passive.add(proxy.history.get(h.id)); });
     let pending = null; // of a project that is being opened
     proxy.on('history-clear', () => { passive.reset(proxy.history.values(), pending); pending = null; });
+    const scripts = this.scripts = new Scripts({
+      settings: ctx.settings || {}, setSettings: ctx.setSettings || (async (p) => { Object.assign(ctx.settings, p); }), scope: () => this.scope(),
+      findings, lookup: (id) => proxy.history.get(id), createRunner: ctx.createRunner || (() => { throw new Error('Scripts can only run in the app'); }),
+    });
+    scripts.on('change', () => ctx.send?.({ type: 'scripts', ...scripts.summary() }));
+    proxy.scripts = scripts;
     // Parts of a project file that live in this process. Repeater, Runner and Token test are stored by the window.
     this.sections = {
       findings: {
@@ -37,6 +45,7 @@ class Tools {
           pending = Array.isArray(d?.pending) ? new Set(d.pending) : null;
         },
       },
+      scripts: scripts.section,
     };
 
     const repeater = this.repeater = new RepeaterStore(path.join(ctx.dir, 'repeater.json'));
@@ -96,6 +105,13 @@ class Tools {
       activePause: () => active.pause(),
       activeResume: () => active.resume(),
       activeStop: () => active.stop(),
+      scriptsState: (m) => scripts.state(m.after),
+      scriptSave: (m) => scripts.save(m),
+      scriptEnable: (m) => scripts.enable(m.id, m.on),
+      scriptRemove: (m) => scripts.remove(m.id),
+      scriptMove: (m) => scripts.move(m.id, m.by),
+      scriptTest: (m) => scripts.test({ script: m.script, id: m.request }),
+      scriptClearLog: () => scripts.clearLog(),
     };
   }
 
@@ -120,6 +136,7 @@ class Tools {
     this.runner.clear();
     this.runner.tell(true);
     this.tokens.clear();
+    return this.scripts.allOff(); // before the scope of the other project applies
   }
 
   has(cmd) { return Object.hasOwn(this.cmds, cmd); }
@@ -149,6 +166,7 @@ class Tools {
   // Before quit
   close() {
     this.stopAll('The app is closing');
+    this.scripts.close();
     this.repeater.flush();
   }
 }

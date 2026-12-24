@@ -98,9 +98,9 @@ const MAX_DECODED = 64 * 1024 * 1024; // a small body can unpack to gigabytes
 const Z = zlib.constants;
 
 // Undo Content-Encoding. partial: the end is missing, return what can be read. Returns null if it does not work.
-function unpack(buf, encoding, partial = false) {
+function unpack(buf, encoding, partial = false, max = MAX_DECODED) {
   if (!buf || !buf.length) return buf;
-  const o = { maxOutputLength: MAX_DECODED };
+  const o = { maxOutputLength: max };
   const flush = (v) => (partial ? { ...o, finishFlush: v } : o);
   const steps = String(encoding || '').toLowerCase().split(',').map((s) => s.trim()).filter((s) => s && s !== 'identity');
   try {
