@@ -3,7 +3,7 @@ const { textStart } = require('./body');
 const { SECRET_PARAM, mask, clip } = require('./findings');
 
 const MAX_BODY = 256 * 1024;  // bytes looked at per response, after decompression
-const MAX_QUEUE = 2000;
+const MAX_QUEUE = 100000;       // ids, so a big project fits
 
 const get = (headers, name) => headers.find(([k]) => k.toLowerCase() === name)?.[1];
 const all = (headers, name) => headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => String(v));
@@ -190,6 +190,7 @@ class PassiveChecks {
     this.queue = [];
     this.seen = new WeakSet();
     this.running = false;
+    this.round = 0;
     this.checked = 0;
     this.skipped = 0;
   }
@@ -202,13 +203,34 @@ class PassiveChecks {
     if (!this.running) { this.running = true; setImmediate(() => this.work()); }
   }
 
+  // Ids of responses that still have to be checked
+  pending(entries) {
+    const queued = new Set(this.queue);
+    const out = [];
+    for (const e of entries) if (e.done && !e.error && e.kind === 'http' && e.status && (queued.has(e.id) || !this.seen.has(e))) out.push(e.id);
+    return out;
+  }
+
+  // History was replaced. pending: what a project says is not checked yet, its other entries were checked before.
+  reset(entries = [], pending = null) {
+    this.queue = [];
+    this.round++;
+    this.checked = 0;
+    this.skipped = 0;
+    if (pending) for (const e of entries) if (!pending.has(e.id)) this.seen.add(e);
+  }
+
   async work() {
     while (this.queue.length) {
       const e = this.lookup(this.queue.shift());
       if (!e) { this.skipped++; continue; }
+      const { round } = this;
       try {
-        const body = await bodyStart(e.resBody, e.resHeaders);
-        for (const f of checkResponse(e, body)) this.store.add(e.url, f, e.id);
+        // What the server really sent, not what a match and replace rule made of it
+        const real = e.origRes ? { ...e, status: e.origRes.status, resHeaders: e.origRes.headers, resBody: e.origRes.body } : e;
+        const body = await bodyStart(real.resBody, real.resHeaders);
+        if (round !== this.round) continue;
+        for (const f of checkResponse(real, body)) this.store.add(e.url, f, e.id);
       } catch (err) { console.warn('Passive check failed:', err.message); }
       this.checked++;
       await new Promise((r) => { setImmediate(r); });

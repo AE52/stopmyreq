@@ -20,12 +20,24 @@ class Tools {
     this.ctx = ctx;
     const { proxy } = ctx;
     const findings = this.findings = new FindingStore();
-    findings.on('change', () => ctx.send?.({ type: 'findings' }));
+    findings.on('change', () => ctx.send?.({ type: 'findings', count: findings.map.size }));
     const passive = this.passive = new PassiveChecks(findings, {
       lookup: (id) => proxy.history.get(id), enabled: () => ctx.settings?.passiveChecks !== false,
     });
     // Runs after a response is stored, so the browser never waits for it
     proxy.on('history', (items) => { for (const h of items) if (h.done) passive.add(proxy.history.get(h.id)); });
+    let pending = null; // of a project that is being opened
+    proxy.on('history-clear', () => { passive.reset(proxy.history.values(), pending); pending = null; });
+    // Parts of a project file that live in this process. Repeater, Runner and Token test are stored by the window.
+    this.sections = {
+      findings: {
+        get: () => ({ items: findings.list(), pending: passive.pending(proxy.history.values()) }),
+        set: (d) => {
+          findings.replace(d?.items);
+          pending = Array.isArray(d?.pending) ? new Set(d.pending) : null;
+        },
+      },
+    };
 
     const repeater = this.repeater = new RepeaterStore(path.join(ctx.dir, 'repeater.json'));
     const gate = this.gate = new Gate({ scope: () => this.scope(), killed: () => !!ctx.settings?.kill });
@@ -48,6 +60,8 @@ class Tools {
       rtStep: (m) => repeater.step(m.id, m.dir),
       rtPair: (m) => repeater.pair(m.id),
       rtSend: (m) => this.repeaterSend(m),
+      rtData: () => repeater.data(),
+      rtReplace: (m) => repeater.replace(m.data),
       diff: (m) => diff(m.a, m.b, m.mode === 'word' ? 'word' : 'line'),
       convert: (m) => runChain(m.input, m.steps),
       convertOps: () => listOps(),
@@ -97,6 +111,15 @@ class Tools {
     this.runner.stop(reason);
     this.tokens.stop(reason);
     this.active.stop(reason);
+  }
+
+  // Before another project takes over: nothing goes on sending, and permissions given for hosts are not carried over
+  projectOpening() {
+    this.stopAll('Another project was opened');
+    this.active.setEnabled(false);
+    this.runner.clear();
+    this.runner.tell(true);
+    this.tokens.clear();
   }
 
   has(cmd) { return Object.hasOwn(this.cmds, cmd); }

@@ -11,6 +11,19 @@ const CUT_NOTE = '\n\n[... truncated]';
 
 const str = (v, max) => String(v ?? '').slice(0, max);
 const sendSize = (s) => s.raw.length + s.response.length;
+const num = (v) => (Number.isFinite(v) ? v : null);
+
+// Tabs from a file. Project files can come from someone else, so take only what has the right type.
+function readTabs(d) {
+  return (Array.isArray(d?.tabs) ? d.tabs : []).filter((t) => typeof t?.raw === 'string').slice(0, MAX_TABS).map((t) => {
+    const sends = (Array.isArray(t.sends) ? t.sends : []).filter((s) => typeof s?.raw === 'string' && typeof s.response === 'string').slice(-MAX_SENDS)
+      .map((s) => ({ raw: s.raw, scheme: s.scheme === 'http:' ? 'http:' : 'https:', response: s.response.slice(0, MAX_RESPONSE + CUT_NOTE.length),
+        status: Number.isInteger(s.status) ? s.status : null, ms: num(s.ms), size: num(s.size), error: !!s.error, ts: num(s.ts) ?? 0 }));
+    const pos = Number.isInteger(t.pos) ? Math.min(Math.max(0, t.pos), sends.length) : sends.length;
+    return { name: typeof t.name === 'string' ? t.name.slice(0, 80) : '', raw: t.raw, scheme: t.scheme === 'http:' ? 'http:' : 'https:',
+      follow: !!t.follow, sends, pos, draft: typeof t.draft === 'string' ? t.draft : null };
+  });
+}
 
 class RepeaterStore {
   constructor(file) {
@@ -33,22 +46,29 @@ class RepeaterStore {
       if (e.code !== 'ENOENT') { try { fs.renameSync(this.file, `${this.file}.bad`); } catch {} }
       return;
     }
-    if (!Array.isArray(d?.tabs)) return;
-    for (const t of d.tabs.slice(0, MAX_TABS)) {
-      if (!t || typeof t.raw !== 'string') continue;
-      const sends = (Array.isArray(t.sends) ? t.sends : []).filter((s) => s && typeof s.raw === 'string' && typeof s.response === 'string');
-      const pos = Number.isInteger(t.pos) ? Math.min(Math.max(0, t.pos), sends.length) : sends.length;
-      this.tabs.push({ id: ++this.seq, name: str(t.name, 80), raw: t.raw, scheme: t.scheme === 'http:' ? 'http:' : 'https:',
-        follow: !!t.follow, sends, pos, draft: typeof t.draft === 'string' ? t.draft : null });
-    }
-    this.active = (this.tabs[d.active] || this.tabs[0])?.id ?? null;
+    this.use(d);
   }
 
-  text() {
-    return JSON.stringify({
-      version: 1, active: this.tabs.findIndex((t) => t.id === this.active),
-      tabs: this.tabs.map(({ id, ...t }) => t),
-    });
+  // Ids go on counting, so an answer that is still on its way can't end up in another tab
+  use(d) {
+    this.tabs = readTabs(d).map((t) => ({ id: ++this.seq, ...t }));
+    this.active = (this.tabs[d?.active] || this.tabs[0])?.id ?? null;
+    this.trim();
+  }
+
+  // All tabs with their sends, for the file and for projects
+  data() {
+    return { version: 1, active: this.tabs.findIndex((t) => t.id === this.active), tabs: this.tabs.map(({ id, ...t }) => t) };
+  }
+
+  text() { return JSON.stringify(this.data()); }
+
+  // Tabs of an opened project instead of the current ones
+  replace(d) {
+    this.use(d);
+    if (!this.tabs.length) this.add();
+    this.touch();
+    return this.state();
   }
 
   touch() {

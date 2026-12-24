@@ -33,6 +33,11 @@ function segmented(id, onPick) {
   return pick;
 }
 
+// Data of the screens for project files, see project.js: name: { get, set }, both may be async
+window.projectSections = {};
+const oneOf = (list, v, def) => (list.includes(v) ? v : def);
+const asText = (v) => (typeof v === 'string' ? v : '');
+
 const fail = (e) => toast(cleanErr(e), 'error');
 const viewText = (id) => ($(id).tagName === 'TEXTAREA' ? $(id).value : $(id).dataset.raw || '');
 const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
@@ -65,9 +70,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(
 // Tools that take a request or text from other screens: { label, request, run({ text, label, url }) }.
 // request: true means it only works with a request.
 const sendTargets = [];
+const isOriginal = (id) => !$(id).classList.contains('hidden') && $(id).querySelector('.on')?.dataset.v === 'orig';
 const SEND_SOURCES = {
-  hReq: () => ({ label: `History #${hSel} request`, url: $('hReq').dataset.url }),
-  hRes: () => ({ label: `History #${hSel} response` }),
+  // Only HTTP requests can be sent again, not a WebSocket or a tunnel
+  hReq: () => ({ label: `History #${hSel} request${isOriginal('hReqVer') ? ', original' : ''}`, url: hist.get(hSel)?.kind === 'http' ? $('hReq').dataset.url : '' }),
+  hRes: () => ({ label: `History #${hSel} response${isOriginal('hResVer') ? ', original' : ''}` }),
+  wsText: () => ({ label: `History #${hSel}, ${$('wsTitle').textContent}${isOriginal('wsVer') ? ', original' : ''}` }),
   rReq: () => ({ label: 'Repeater request', url: requestTarget($('rReq').value, rScheme).split(' ')[1] }),
   rRes: () => ({ label: `Repeater response, send ${(rt.tab?.pos ?? 0) + 1}` }),
 };

@@ -318,11 +318,13 @@ app.whenReady().then(async () => {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
   traffic = trafficCommands({
     proxy, settings: () => S, setSettings, version: app.getVersion(),
     pickSave: async (o) => { const r = await dialog.showSaveDialog(win, o); return r.canceled ? '' : r.filePath; },
     pickOpen: async (o) => { const r = await dialog.showOpenDialog(win, { ...o, properties: ['openFile'] }); return r.canceled ? '' : r.filePaths[0]; },
-    sections: {}, // name: { get, set } of features that keep data in this process and want it in project files
+    sections: tools.sections, // features that keep data in this process and want it in project files
+    beforeOpen: () => tools.projectOpening(),
   });
 
   try {
@@ -332,7 +334,6 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
-  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
     proxy, status, version: app.getVersion(),

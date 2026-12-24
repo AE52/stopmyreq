@@ -123,8 +123,12 @@ $('fHtml').onclick = () => exportFindings('html');
 $('fJson').onclick = () => exportFindings('json');
 $('fClear').onclick = () => call('clearFindings').then(loadFindings).catch(fail);
 window.smr.onEvent((m) => {
-  if (m.type === 'findings') loadFindings();
+  if (m.type === 'findings') {
+    $('fCount').textContent = m.count || '';
+    if (activeTab() === 'checks') loadFindings(); // the list can be long, so draw it only while it is on screen
+  }
   if (m.type === 'status') $('fPassive').checked = m.settings.passiveChecks !== false;
 });
 $('fPassive').checked = true;
+onTab.push((name) => { if (name === 'checks') loadFindings(); });
 loadFindings();

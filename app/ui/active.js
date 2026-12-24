@@ -204,5 +204,8 @@ $('aAll').onchange = (e) => {
   renderTargets();
 };
 document.querySelector('nav [data-tab="checks"]').addEventListener('click', () => { if (fWhich.value === 'active') loadTargets(); });
-window.smr.onEvent((m) => { if (m.type === 'active') onActive(m.data); });
+window.smr.onEvent((m) => {
+  if (m.type === 'active') onActive(m.data);
+  else if (m.type === 'history-clear') { aPick.clear(); aTargets = { items: [], empty: aTargets.empty, more: 0 }; renderTargets(); } // the ids belong to other requests now
+});
 call('activeState').then(onActive).catch(fail);

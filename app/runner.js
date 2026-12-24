@@ -187,6 +187,7 @@ class Runner extends EventEmitter {
     this.timer = null;
     this.job = null;
     this.plan = null;
+    this.run = 0; // goes up with every start and clear, so the window knows when old rows are gone
   }
 
   addFile(name, text) {
@@ -232,6 +233,7 @@ class Runner extends EventEmitter {
           const req = R.parseRawRequest(plan.raw(n), plan.scheme);
           const r = await sendGated(this.gate, req, { follow: !!cfg.follow, signal });
           const text = await responseText(r);
+          if (signal.aborted) return;
           Object.assign(row, { status: r.status, size: r.size, ms: r.ms, note: r.notes.join(', ') });
           if (match) {
             try { row.match = match(text); } catch (e) { job.stop(e.message); }
@@ -278,7 +280,7 @@ class Runner extends EventEmitter {
   }
 
   state() {
-    return { state: this.job?.state || 'idle', reason: this.job?.reason || '', sent: this.rows.length, count: this.plan?.count || 0, total: this.plan?.total || 0 };
+    return { run: this.run, state: this.job?.state || 'idle', reason: this.job?.reason || '', sent: this.rows.length, count: this.plan?.count || 0, total: this.plan?.total || 0 };
   }
 
   detail(n) {
@@ -300,6 +302,8 @@ class Runner extends EventEmitter {
     this.kept = 0;
     this.plan = null;
     this.job = null;
+    this.run++;
+    return this.state();
   }
 }
 

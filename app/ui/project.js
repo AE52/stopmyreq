@@ -1,24 +1,9 @@
 // Project menu: save, open, import.
 //
-// A feature that keeps its data in the window adds itself to projectSections:
+// A feature that keeps its data in the window adds itself to projectSections (made in tools.js):
 //   projectSections.name = { get: () => data, set: (data) => {} }   // data is undefined if the project has none
+// set gets data from a file that may come from someone else. It must not start anything.
 (() => {
-window.projectSections = {
-  repeater: {
-    get: () => ({ tabs: [{ raw: $('rReq').value, scheme: rScheme, follow: $('rFollow').checked }] }),
-    set: (d) => {
-      const t = d?.tabs?.[0];
-      if (typeof t?.raw !== 'string') return;
-      $('rReq').value = t.raw;
-      $('rFollow').checked = !!t.follow;
-      setScheme(t.scheme);
-      setView('rRes', '', 'Press Send to see the response.');
-      $('rInfo').textContent = '';
-      $('rStatus').classList.add('hidden');
-    },
-  },
-};
-
 const base = (file) => file.split(/[\\/]/).pop();
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
@@ -41,7 +26,7 @@ let file = '';
 function setFile(f) {
   file = f;
   $('prName').textContent = f ? base(f).replace(/\.smrproj$/, '') : 'Project';
-  $('btnProject').title = f || 'Save or open history, scope, rules and repeater';
+  $('btnProject').title = f || 'Save or open history, scope, rules, Repeater tabs and findings';
 }
 
 let busy = false;
@@ -60,7 +45,7 @@ async function save(saveAs) {
     'It is not encrypted. Keep it private, and check it before you share it with somebody.',
   ], 'Choose a file')) return;
   const ui = {};
-  for (const [name, s] of Object.entries(window.projectSections)) ui[name] = s.get();
+  for (const [name, s] of Object.entries(window.projectSections)) ui[name] = await s.get();
   const r = await call('projectSave', { ui, saveAs });
   if (!r) return;
   setFile(r.file);
@@ -74,11 +59,14 @@ async function openProject() {
     `It has ${many(p.count, 'request')}, ${many(p.scope, 'active scope rule')} and ${many(p.rules, 'active match and replace rule')}.`,
     p.rules ? 'The match and replace rules start to change your traffic right away. Only open files you trust.' : '',
     p.left ? `The oldest ${many(p.left, 'request')} did not fit into the history limit and will be missing.` : '',
-    `Your current scope, rules, repeater${p.current ? ` and the ${many(p.current, 'request')} in History` : ''} will be replaced.`,
+    `Your current scope, rules, Repeater tabs, findings, Runner and Token test${p.current ? ` and the ${many(p.current, 'request')} in History` : ''} will be replaced.`,
+    'Runs that are active stop, and active checks are turned off.',
   ], 'Open project');
   if (!ok) { await call('projectCancel'); return; }
   const r = await call('projectApply');
-  for (const [name, s] of Object.entries(window.projectSections)) s.set(r.ui[name]);
+  for (const [name, s] of Object.entries(window.projectSections)) {
+    try { await s.set(r.ui[name]); } catch (e) { toast(`${name}: ${cleanErr(e)}`, 'error'); }
+  }
   setFile(r.file);
   toast(`Opened ${base(r.file)}`, 'ok');
 }

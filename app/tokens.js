@@ -129,6 +129,14 @@ class TokenCollector extends EventEmitter {
     if (now) { clearTimeout(this.timer); run(); } else if (!this.timer) this.timer = setTimeout(run, 300);
   }
 
+  clear() {
+    this.stop();
+    this.job = null;
+    this.slots = [];
+    this.got = this.missed = this.count = 0;
+    this.tell(true);
+  }
+
   pause() { this.job?.pause(''); }
   resume() { this.job?.resume(); }
   stop(reason = '') {

@@ -360,7 +360,7 @@ function updateHInfo() {
   $('hEmpty').classList.toggle('hidden', shown > 0);
   emptyText();
   $('btnClear').disabled = !hist.size;
-  $('btnHToRepeater').disabled = hSel == null;
+  $('btnHToRepeater').disabled = hist.get(hSel)?.kind !== 'http';
   renderNoteBar();
   $('btnCurl').disabled = hSel == null;
   $('btnHar').disabled = !shown;

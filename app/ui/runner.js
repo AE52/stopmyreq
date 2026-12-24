@@ -154,7 +154,7 @@ function listBox(l, title) {
     b.onclick = async () => {
       try { const f = await call('runnerFile'); if (f) { l.file = f; renderLists(); nPreview(); } } catch (e) { fail(e); }
     };
-    row.append(b, el('span', 'muted ellipsis', l.file ? `${l.file.name}, ${plural(l.file.count, 'line')}` : 'One payload per line, up to 10 MB'));
+    row.append(b, el('span', 'muted ellipsis', l.file ? `${l.file.name}, ${l.file.id ? plural(l.file.count, 'line') : 'choose it again'}` : 'One payload per line, up to 10 MB'));
     box.append(row);
   }
 
@@ -229,6 +229,30 @@ $('nMode').onchange = () => { renderLists(); nPreview(); };
 for (const id of ['nConc', 'nDelay', 'nMax', 'nMatch']) $(id).oninput = nPreview;
 for (const id of ['nRegex', 'nFollow', 'nLimit']) $(id).onchange = nPreview;
 
+// The setup goes into project files. Results do not, and a payload file only by name.
+window.projectSections.runner = {
+  get: () => ({ ...runnerConfig(), lists: nLists.map(({ file, ...l }) => ({ ...l, file: file?.name })) }),
+  set: (d) => {
+    const str = (v, def) => (['string', 'number'].includes(typeof v) ? String(v) : def);
+    $('nReq').value = asText(d?.raw);
+    nScheme.set(oneOf(['http:', 'https:'], d?.scheme, 'https:'));
+    $('nMode').value = oneOf([...$('nMode').options].map((o) => o.value), d?.mode, 'each');
+    nLists = (Array.isArray(d?.lists) ? d.lists : []).slice(0, 50).map((l) => ({
+      type: oneOf(['list', 'range', 'file'], l?.type, 'list'), text: asText(l?.text), from: str(l?.from, '1'), to: str(l?.to, '100'), step: str(l?.step, '1'), pad: str(l?.pad, '0'),
+      file: asText(l?.file) ? { name: l.file } : null,
+      steps: (Array.isArray(l?.steps) ? l.steps : []).filter((s) => nSteps.some((x) => x.id === s?.op)).slice(0, 20).map((s) => ({ op: s.op, arg: asText(s.arg) })),
+    }));
+    for (const [id, v, def] of [['nConc', d?.concurrency, '2'], ['nDelay', d?.delay, '200'], ['nMax', d?.max, '500']]) $(id).value = str(v, def);
+    $('nMatch').value = asText(d?.match?.text);
+    $('nRegex').checked = !!d?.match?.regex;
+    $('nFollow').checked = !!d?.follow;
+    $('nLimit').checked = d?.pauseOnLimit !== false;
+    showRunnerView('setup');
+    renderLists();
+    nPreview();
+  },
+};
+
 // ---------- state ----------
 
 function renderRunner() {
@@ -265,35 +289,32 @@ function renderRunner() {
 
 function onRunner(data) {
   const { rows = [], ...s } = data;
+  if (s.run !== nState.run) resetResults(); // a new run, or the results were cleared
   nState = s;
   if (rows.length) nRows.push(...rows);
   renderRunner();
   if (rows.length) drawRows();
 }
 
+function resetResults() {
+  nRows = [];
+  nSel = null;
+  setView('nOutReq', '', 'Select a result above.');
+  setView('nOutRes', '');
+  drawRows();
+}
+
 $('nStart').onclick = async () => {
   try {
-    nRows = [];
-    nSel = null;
-    setView('nOutReq', '', 'Select a result above.');
-    setView('nOutRes', '');
-    nState = await call('runnerStart', { cfg: runnerConfig() });
+    onRunner(await call('runnerStart', { cfg: runnerConfig() }));
     showRunnerView('results');
     renderRunner();
-    drawRows();
   } catch (e) { fail(e); }
 };
 $('nPause').onclick = () => call(nState.state === 'paused' ? 'runnerResume' : 'runnerPause').catch(fail);
 $('nStop').onclick = () => call('runnerStop').catch(fail);
 $('nClear').onclick = async () => {
-  try {
-    await call('runnerClear');
-    nRows = [];
-    nSel = null;
-    nState = { state: 'idle', sent: 0, count: 0, total: 0 };
-    setView('nOutReq', ''); setView('nOutRes', '');
-    renderRunner(); drawRows();
-  } catch (e) { fail(e); }
+  try { onRunner(await call('runnerClear')); } catch (e) { fail(e); }
 };
 
 // ---------- results ----------
@@ -373,7 +394,8 @@ $('nTable').closest('section').querySelectorAll('[data-send]').forEach(wireSendB
 
 call('runnerState').then(({ steps, ...s }) => {
   nSteps = steps;
-  nRows = [];
+  resetResults();
+  nState.run = s.run;
   onRunner(s);
   renderLists();
   nPreview();

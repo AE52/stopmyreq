@@ -172,6 +172,28 @@ function toTokens(raw, url) {
 }
 sendTargets.splice(2, 0, { label: 'Token test', request: true, run: ({ text, url }) => toTokens(text, url) });
 
+window.projectSections.tokens = {
+  get: async () => {
+    const busy = kState.state === 'running' || kState.state === 'paused';
+    const { concurrency, dropCookies, count, delay, raw, scheme, where } = tokenConfig();
+    return { source: kSource.value, list: busy ? (await call('tokenList')).join('\n') : $('kList').value, raw, scheme, where, count, delay, concurrency, dropCookies };
+  },
+  set: (d) => {
+    const str = (v, def) => (['string', 'number'].includes(typeof v) ? String(v) : def);
+    kSource.set(oneOf(['paste', 'collect'], d?.source, 'paste'));
+    $('kList').value = asText(d?.list);
+    $('kReq').value = asText(d?.raw);
+    kScheme.set(oneOf(['http:', 'https:'], d?.scheme, 'https:'));
+    const w = d?.where;
+    setWhere({ from: oneOf(['cookie', 'header', 'body'], w?.from, 'cookie'), name: asText(w?.name), before: asText(w?.before), after: asText(w?.after) });
+    for (const [id, v, def] of [['kMany', d?.count, '200'], ['kDelay', d?.delay, '100'], ['kConc', d?.concurrency, '1']]) $(id).value = str(v, def);
+    $('kDrop').checked = !!d?.dropCookies;
+    $('kFound').textContent = '';
+    renderTokenState();
+    testTokens([]);
+  },
+};
+
 $('kFrom').onchange = renderWhere;
 $('kReq').oninput = renderTokenState;
 $('kList').oninput = renderTokenState;
@@ -207,7 +229,7 @@ window.smr.onEvent((m) => {
   const over = kState.state === 'done' || kState.state === 'stopped';
   // Test now and then while collecting, and once more at the end
   if ((over && wasActive) || (!over && Date.now() - kTested > 3000 && kState.got >= 20)) { kTested = Date.now(); if (kState.got) testTokens(); }
-  if (over && wasActive && kState.got) call('tokenList').then((l) => { $('kList').value = l.join('\n'); renderTokenState(); }).catch(fail);
+  if (over && wasActive && kState.got) call('tokenList').then((l) => { if (l.length) $('kList').value = l.join('\n'); renderTokenState(); }).catch(fail);
 });
 
 renderWhere();

@@ -45,7 +45,7 @@ class FindingStore extends EventEmitter {
     if (!x) {
       if (this.map.size >= this.max) { this.dropped++; this.changed(); return null; }
       x = { id: ++this.seq, kind: f.kind, check: f.check, severity: f.severity, title: f.title, host,
-        evidence: clip(f.evidence, 500), advice: f.advice, count: 0, urls: [], entries: [], first: Date.now() };
+        evidence: clip(f.evidence, 500), advice: f.advice, key: f.key || '', count: 0, urls: [], entries: [], first: Date.now() };
       this.map.set(id, x);
     }
     x.count++;
@@ -67,6 +67,24 @@ class FindingStore extends EventEmitter {
 
   list() {
     return [...this.map.values()].sort((a, b) => a.host.localeCompare(b.host) || rank(a) - rank(b) || a.title.localeCompare(b.title));
+  }
+
+  // Findings of an opened project. The file can come from someone else, so take only what has the right type.
+  replace(items) {
+    this.map.clear();
+    this.dropped = 0;
+    const text = (v, n) => (typeof v === 'string' ? clip(v, n) : '');
+    const time = (v) => (Number.isFinite(v) && v > 0 && v < 8e15 ? v : Date.now());
+    for (const f of Array.isArray(items) ? items : []) {
+      if (!f || !SEVERITIES.includes(f.severity) || !text(f.host, 300) || !text(f.check, 50) || !text(f.title, 500)) continue;
+      if (this.map.size >= this.max) { this.dropped++; continue; }
+      const x = { id: ++this.seq, kind: f.kind === 'active' ? 'active' : 'passive', check: text(f.check, 50), severity: f.severity, title: text(f.title, 500), host: text(f.host, 300),
+        evidence: text(f.evidence, 500), advice: text(f.advice, 1000), key: text(f.key, 2000), count: Number.isSafeInteger(f.count) && f.count > 0 ? f.count : 1,
+        urls: (Array.isArray(f.urls) ? f.urls : []).slice(0, MAX_URLS).map((u) => text(u, 300)),
+        entries: (Array.isArray(f.entries) ? f.entries : []).slice(0, MAX_URLS).map((n) => (Number.isSafeInteger(n) ? n : 0)), first: time(f.first), last: time(f.last) };
+      this.map.set(`${x.kind}|${x.check}|${x.host}|${x.key}`, x);
+    }
+    this.changed();
   }
 
   clear(kind) {

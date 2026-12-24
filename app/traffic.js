@@ -7,10 +7,10 @@ const { searchHistory } = require('./search');
 const { saveProject, readProject } = require('./project');
 const { readHar } = require('./har');
 
-// app: { proxy, settings(), setSettings(patch), version, pickSave(options), pickOpen(options), sections }
+// app: { proxy, settings(), setSettings(patch), version, pickSave(options), pickOpen(options), sections, beforeOpen() }
 // sections: { name: { get(), set(data) } } is what other features in this process store in a project file.
 // The window sends and gets the sections of its own features (see ui/project.js).
-function trafficCommands({ proxy, settings, setSettings, version = '', pickSave, pickOpen, sections = {} }) {
+function trafficCommands({ proxy, settings, setSettings, version = '', pickSave, pickOpen, sections = {}, beforeOpen }) {
   let searchRun = 0;
   let projectFile = '';
   let unknown = {};    // sections nobody here understands, saved again as they were
@@ -58,6 +58,7 @@ function trafficCommands({ proxy, settings, setSettings, version = '', pickSave,
       if (!opened) throw new Error('No project is open');
       const { file, store, found } = opened;
       opened = null;
+      await beforeOpen?.();
       unknown = {};
       for (const [name, data] of Object.entries(found)) if (!Object.hasOwn(engine, name)) unknown[name] = data;
       // A project without a section starts empty, so nothing of the last one is left

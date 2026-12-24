@@ -33,7 +33,11 @@ function packEntry(e) {
 }
 
 function* lines({ app, sections, entries }) {
-  const line = (o) => `${JSON.stringify(o)}\n`;
+  const line = (o) => {
+    const text = JSON.stringify(o);
+    if (text.length > MAX_LINE) throw new Error(`${o.section ? `"${o.section}" is` : 'A request is'} too big for a project file`);
+    return `${text}\n`;
+  };
   yield line({ format: FORMAT, version: VERSION, app, saved: new Date().toISOString(), lastId: entries.at(-1)?.id || 0 });
   for (const [section, data] of Object.entries(sections)) if (data !== undefined) yield line({ section, data });
   for (const e of entries) {

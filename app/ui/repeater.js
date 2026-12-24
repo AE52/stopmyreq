@@ -170,4 +170,13 @@ $('btnRCurl').onclick = async () => {
   try { copyText(await call('curlRaw', { raw: $('rReq').value, scheme: rScheme })); } catch (e) { fail(e); }
 };
 
+window.projectSections.repeater = {
+  get: async () => { await rtSaveText(); return call('rtData'); },
+  set: async (data) => {
+    clearTimeout(rtTimer);
+    rtTimer = null;
+    rtRender(await call('rtReplace', { data }));
+  },
+};
+
 call('rtState').then(rtRender).catch(fail);
