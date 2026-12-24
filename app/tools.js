@@ -2,6 +2,7 @@
 const path = require('path');
 const { RepeaterStore } = require('./repeater');
 const { diff } = require('./diff');
+const { runChain, listOps } = require('./convert');
 
 class Tools {
   // { dir, proxy }
@@ -19,6 +20,8 @@ class Tools {
       rtPair: (m) => repeater.pair(m.id),
       rtSend: (m) => this.repeaterSend(m),
       diff: (m) => diff(m.a, m.b, m.mode === 'word' ? 'word' : 'line'),
+      convert: (m) => runChain(m.input, m.steps),
+      convertOps: () => listOps(),
     };
   }
 
