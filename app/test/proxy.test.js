@@ -3,6 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
 const net = require('net');
+const tls = require('tls');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { InterceptProxy } = require('../proxy');
 
 let origin, originPort, proxy, settings;
@@ -31,10 +35,10 @@ test.before(async () => {
 test.after(() => { proxy.stop(); origin.close(); });
 
 // http.request through the proxy with an absolute URL
-function viaProxy(path, { method = 'GET', body } = {}) {
+function viaProxy(target, { method = 'GET', body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: proxy.server.address().port, method,
-      path: `http://127.0.0.1:${originPort}${path}`, headers: { host: `127.0.0.1:${originPort}`, connection: 'close' } }, (res) => {
+      path: `http://127.0.0.1:${originPort}${target}`, headers: { host: `127.0.0.1:${originPort}`, connection: 'close' } }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
@@ -143,6 +147,38 @@ test('a request on a stale keep-alive connection is sent again', async () => {
     assert.match(await get(), /200 OK/);
     assert.equal(hits, 3);
   });
+});
+
+test('IPv6 addresses work for requests and tunnels', async (t) => {
+  const srv = http.createServer((req, res) => { res.setHeader('connection', 'close'); res.end(`six ${req.headers.host}`); });
+  const ok = await new Promise((r) => { srv.once('error', () => r(false)); srv.listen(0, '::1', () => r(true)); });
+  if (!ok) return t.skip('no IPv6 here');
+  const at = `[::1]:${srv.address().port}`;
+  try {
+    assert.match(await rawVia(0, `GET http://${at}/ HTTP/1.1\r\nHost: ${at}\r\nConnection: close\r\n\r\n`), new RegExp(`six \\[::1\\]`));
+    const tunnel = await rawVia(0, `CONNECT ${at} HTTP/1.1\r\nHost: ${at}\r\n\r\nGET / HTTP/1.1\r\nHost: ${at}\r\n\r\n`);
+    assert.match(tunnel, /^HTTP\/1.1 200 Connection Established[^]*six/);
+  } finally { srv.close(); }
+});
+
+test('HTTPS to an IP address is decrypted', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smr-ca-'));
+  const { CertAuthority } = require('../ca');
+  const ca = new CertAuthority(dir);
+  const old = proxy.ca;
+  proxy.ca = ca;
+  proxy.caTrusted = settings.mitm = true;
+  try {
+    const sock = await new Promise((resolve) => {
+      const s = net.connect(proxy.port, '127.0.0.1', () => s.write('CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n'));
+      s.once('data', () => resolve(s));
+    });
+    const cert = await new Promise((resolve, reject) => {
+      const s = tls.connect({ socket: sock, host: '127.0.0.1', ca: fs.readFileSync(ca.certPath) }, () => { resolve(s.getPeerCertificate()); s.destroy(); });
+      s.on('error', reject);
+    });
+    assert.equal(cert.subjectaltname, 'IP Address:127.0.0.1');
+  } finally { proxy.ca = old; proxy.caTrusted = settings.mitm = false; fs.rmSync(dir, { recursive: true }); }
 });
 
 test('kill switch blocks requests and tunnels', async () => {

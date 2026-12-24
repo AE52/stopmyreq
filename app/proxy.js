@@ -37,6 +37,10 @@ function storedReqBody(body) {
   return { reqBody: body.subarray(0, MAX_STORE), reqTruncated: body.length > MAX_STORE };
 }
 
+// "[::1]" in a URL is the address ::1. TLS server names can't be IP addresses.
+const connectHost = (hostname) => hostname.replace(/^\[(.*)\]$/, '$1');
+const serverName = (hostname) => (net.isIP(connectHost(hostname)) ? '' : hostname);
+
 const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0);
 
 function flatPairs(pairs) {
@@ -158,7 +162,8 @@ class InterceptProxy extends EventEmitter {
   // ---------- CONNECT (HTTPS / WSS tunnels) ----------
 
   async onConnect(req, sock, head) {
-    const [host, portStr] = req.url.split(/:(?=\d+$)/);
+    const [name, portStr] = req.url.split(/:(?=\d+$)/);
+    const host = connectHost(name);
     const port = Number(portStr) || 443;
     const { target, proc } = await this.isTarget(sock.remotePort);
     if (sock.destroyed) return;
@@ -172,7 +177,11 @@ class InterceptProxy extends EventEmitter {
     if (target && this.S.mitm && this.caTrusted && port !== 80) {
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head?.length) sock.unshift(head);
-      this.mitm.emit('connection', sock);
+      if (!net.isIP(host)) return this.mitm.emit('connection', sock);
+      // Browsers send no server name for IP addresses, so the certificate has to be picked here
+      const secure = new tls.TLSSocket(sock, { isServer: true, secureContext: this.ca.contextFor(host), ALPNProtocols: ['http/1.1'] });
+      secure.on('error', () => sock.destroy());
+      this.mitm.emit('secureConnection', secure);
       return;
     }
 
@@ -205,8 +214,8 @@ class InterceptProxy extends EventEmitter {
         reqHeaders: R.pairsFromRaw(req.rawHeaders) }) : null;
     const port = Number(u.port) || (scheme === 'https:' ? 443 : 80);
     const up = scheme === 'https:'
-      ? tls.connect({ host: u.hostname, port, servername: u.hostname, ALPNProtocols: ['http/1.1'] })
-      : net.connect(port, u.hostname);
+      ? tls.connect({ host: connectHost(u.hostname), port, servername: serverName(u.hostname), ALPNProtocols: ['http/1.1'] })
+      : net.connect(port, connectHost(u.hostname));
     up.target = target;
     this.upstreams.add(up);
     up.once(scheme === 'https:' ? 'secureConnect' : 'connect', () => {
@@ -295,8 +304,8 @@ class InterceptProxy extends EventEmitter {
     let up;
     try {
       up = mod.request({
-        protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
-        method, headers: hdrs, servername: u.hostname,
+        protocol: u.protocol, hostname: connectHost(u.hostname), port: u.port || undefined, path: u.pathname + u.search,
+        method, headers: hdrs, servername: serverName(u.hostname),
         agent: body && !ctx.retried ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
       });
     } catch (e) { // e.g. an edited header with characters that are not allowed
@@ -548,8 +557,8 @@ class InterceptProxy extends EventEmitter {
       const mod = u.protocol === 'https:' ? https : http;
       const hdrs = toHeaderObject(headers);
       if (body.length || !['GET', 'HEAD'].includes(method)) hdrs['content-length'] = String(body.length);
-      const req = mod.request({ hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
-        method, headers: hdrs, servername: u.hostname, timeout: 30000 }, async (res) => {
+      const req = mod.request({ hostname: connectHost(u.hostname), port: u.port || undefined, path: u.pathname + u.search,
+        method, headers: hdrs, servername: serverName(u.hostname), timeout: 30000 }, async (res) => {
         try {
           resolve({ status: res.statusCode, statusText: res.statusMessage, headers: R.pairsFromRaw(res.rawHeaders), body: await collect(res) });
         } catch (e) { reject(e); }
