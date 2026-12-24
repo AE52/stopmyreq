@@ -20,12 +20,15 @@ const agents = {
 
 function toHeaderObject(pairs, { dropHop = true } = {}) {
   const obj = {};
+  const names = new Map(); // "X-A" and "x-a" are the same header
   for (const [k, v] of pairs) {
     const lk = k.toLowerCase();
     if (dropHop && HOP.has(lk)) continue;
     if (lk === 'content-length') continue;
-    if (obj[k] === undefined) obj[k] = v;
-    else obj[k] = [].concat(obj[k], v);
+    const name = names.get(lk) || k;
+    names.set(lk, name);
+    if (obj[name] === undefined) obj[name] = v;
+    else obj[name] = [].concat(obj[name], v);
   }
   return obj;
 }
@@ -288,11 +291,19 @@ class InterceptProxy extends EventEmitter {
       if (req.headers['content-length'] != null) hdrs['content-length'] = req.headers['content-length'];
       else hdrs['transfer-encoding'] = 'chunked';
     } else if (body.length || !['GET', 'HEAD', 'DELETE', 'OPTIONS'].includes(method)) hdrs['content-length'] = String(body.length);
-    const up = mod.request({
-      protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
-      method, headers: hdrs, servername: u.hostname,
-      agent: body ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
-    });
+    let up;
+    try {
+      up = mod.request({
+        protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
+        method, headers: hdrs, servername: u.hostname,
+        agent: body ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
+      });
+    } catch (e) { // e.g. an edited header with characters that are not allowed
+      if (entry) this.patchHistory(entry, { error: e.message, done: true });
+      req.resume();
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(`StopMyReq: could not send the request: ${e.message}`);
+    }
     up.target = target;
     this.upstreams.add(up);
     const t0 = Date.now();
@@ -336,9 +347,16 @@ class InterceptProxy extends EventEmitter {
         }
         if (entry) this.patchHistory(entry, { resBody: outBody.subarray(0, MAX_STORE), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
         const h = outHeaders.filter(([k]) => !HOP.has(k.toLowerCase()) && k.toLowerCase() !== 'content-length');
-        h.push(['Content-Length', String(outBody.length)]);
-        res.writeHead(status, statusText, flatPairs(h));
-        return res.end(outBody);
+        // Answers without a body keep the length the server gave
+        const noBody = method === 'HEAD' || status === 204 || status === 304;
+        const length = noBody ? outHeaders.find(([k]) => k.toLowerCase() === 'content-length')?.[1] : String(outBody.length);
+        if (length != null) h.push(['Content-Length', length]);
+        try { res.writeHead(status, statusText, flatPairs(h)); } catch (e) {
+          if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}` });
+          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+          return res.end(`StopMyReq: could not send the edited response: ${e.message}`);
+        }
+        return res.end(noBody ? undefined : outBody);
       }
 
       // Stream it through, keep the first 2 MB for history

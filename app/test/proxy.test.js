@@ -140,6 +140,51 @@ test('intercept can edit a request before it is sent', async () => {
   } finally { settings.intercept = false; }
 });
 
+test('an edited header that is not allowed gives an error, not a hanging request', async () => {
+  settings.intercept = true;
+  settings.interceptResponses = true;
+  const edit = (from, to) => proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'forward', raw: item.raw.replace(from, to) }));
+  try {
+    edit(/\n\n$/, '\nX-Test: ş\n\n');
+    const r = await viaProxy('/badheader');
+    assert.equal(r.status, 400);
+    assert.match(r.body, /could not send the request/);
+    await tick();
+    assert.ok([...proxy.history.values()].pop().done);
+
+    settings.interceptResponses = true;
+    let n = 0;
+    const onAdd = (item) => proxy.decide(item.id, { action: 'forward', raw: n++ ? item.raw.replace('\n\n', '\nX-Test: ş\n\n') : undefined });
+    proxy.on('queue-add', onAdd);
+    const r2 = await viaProxy('/badresponse');
+    proxy.off('queue-add', onAdd);
+    assert.equal(r2.status, 502);
+    assert.match(r2.body, /could not send the edited response/);
+  } finally { settings.intercept = false; settings.interceptResponses = false; }
+});
+
+test('header names that differ only in case are all sent', async () => {
+  settings.intercept = true;
+  proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'forward', raw: item.raw.replace(/\n\n$/, '\nX-Two: 1\nx-two: 2\n\n') }));
+  try {
+    await viaProxy('/twice');
+    assert.equal(seen.find((s) => s.url === '/twice').headers['x-two'], '1, 2');
+  } finally { settings.intercept = false; }
+});
+
+test('a held HEAD response keeps its length', async () => {
+  settings.intercept = true;
+  settings.interceptResponses = true;
+  const onAdd = (item) => proxy.decide(item.id, { action: 'forward' });
+  proxy.on('queue-add', onAdd);
+  try {
+    await withServer((req, res) => { res.setHeader('content-length', '1234'); res.end(); }, async (port) => {
+      const reply = await rawVia(port, `HEAD http://127.0.0.1:${port}/h HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+      assert.match(reply, /content-length: 1234/i);
+    });
+  } finally { proxy.off('queue-add', onAdd); settings.intercept = false; settings.interceptResponses = false; }
+});
+
 test('dropped requests never reach the server', async () => {
   settings.intercept = true;
   proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'drop' }));
