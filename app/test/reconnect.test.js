@@ -224,6 +224,9 @@ test('no MCP tool mentions it, and main.js only offers it to the window', () => 
   const path = require('node:path');
   for (const f of ['mcp.js', 'mcp-tools.js']) assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), /reconnect|endNetwork/i, f);
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  assert.match(main, /reconnectOnStart: false/);
+  assert.equal(main.match(/reconnect\.run\(/g).length, 1); // never by itself
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'reconnect.js'), 'utf8');
+  assert.match(ui, /if \(!await ask\(/);
+  assert.doesNotMatch(ui, /localStorage/); // asked every time
   assert.match(main, /handsOff: HANDS_OFF/);
 });
