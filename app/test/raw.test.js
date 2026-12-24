@@ -39,3 +39,26 @@ test('bodies are decoded for display', () => {
   assert.equal(R.bodyForDisplay(Buffer.from([0xff, 0xfe, 0x00, 0x81]), []), R.BINARY_PLACEHOLDER);
   assert.equal(R.bodyForDisplay(Buffer.from('abc'), [], true), 'abc\n\n[... truncated]');
 });
+
+test('a cut body still shows the part that is there', () => {
+  const zlib = require('zlib');
+  const text = Array.from({ length: 5000 }, (_, i) => `satır ${i * 7919}`).join('\n');
+  for (const [enc, fn] of [['gzip', zlib.gzipSync], ['deflate', zlib.deflateSync], ['br', zlib.brotliCompressSync]]) {
+    const packed = fn(text);
+    const shown = R.bodyForDisplay(packed.subarray(0, packed.length >> 1), [['Content-Encoding', enc]], true);
+    assert.match(shown, /^satır 0\nsatır 7919\n/, enc);
+    assert.match(shown, /\[\.\.\. truncated\]$/, enc);
+  }
+  const cut = Buffer.from('aş').subarray(0, 2);
+  assert.equal(R.bodyForDisplay(cut, [], true), 'a\n\n[... truncated]');
+});
+
+test('decoding is limited and handles more than one encoding', () => {
+  const zlib = require('zlib');
+  const twice = zlib.brotliCompressSync(zlib.gzipSync('hi'));
+  assert.equal(R.unpack(twice, 'gzip, br').toString(), 'hi');
+  assert.equal(R.unpack(Buffer.from('plain'), 'gzip'), null);
+  assert.equal(R.unpack(Buffer.from('x'), 'unknown'), null);
+  const bomb = zlib.gzipSync(Buffer.alloc(80 * 1024 * 1024));
+  assert.equal(R.unpack(bomb, 'gzip'), null);
+});

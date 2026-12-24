@@ -34,8 +34,11 @@ function toHeaderObject(pairs, { dropHop = true } = {}) {
   return obj;
 }
 
+// First 2 MB of a body. Cut bodies are copied, or the whole original would stay in memory.
+const keep = (body) => (body.length > MAX_STORE ? Buffer.from(body.subarray(0, MAX_STORE)) : body);
+
 function storedReqBody(body) {
-  return { reqBody: body.subarray(0, MAX_STORE), reqTruncated: body.length > MAX_STORE };
+  return { reqBody: keep(body), reqTruncated: body.length > MAX_STORE };
 }
 
 // "[::1]" in a URL is the address ::1. TLS server names can't be IP addresses.
@@ -71,7 +74,7 @@ class Tee {
     });
   }
 
-  get body() { return Buffer.concat(this.chunks).subarray(0, MAX_STORE); }
+  get body() { return keep(Buffer.concat(this.chunks)); }
   get truncated() { return this.size > MAX_STORE; }
 }
 
@@ -386,7 +389,7 @@ class InterceptProxy extends EventEmitter {
           } catch (e) { res.writeHead(502); return res.end(`StopMyReq: could not parse the edited response: ${e.message}`); }
           if (entry) this.patchHistory(entry, { status, statusText, resHeaders: outHeaders, edited: true });
         }
-        if (entry) this.patchHistory(entry, { resBody: outBody.subarray(0, MAX_STORE), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
+        if (entry) this.patchHistory(entry, { resBody: keep(outBody), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
         const h = outHeaders.filter(([k]) => !HOP.has(k.toLowerCase()) && k.toLowerCase() !== 'content-length');
         // Answers without a body keep the length the server gave
         const noBody = method === 'HEAD' || status === 204 || status === 304;

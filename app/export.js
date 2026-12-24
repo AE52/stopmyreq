@@ -45,7 +45,7 @@ function harEntry(e) {
       ? { mimeType: reqType, text: e.reqBody.toString('base64'), encoding: 'base64' }
       : { mimeType: reqType, text };
   }
-  const plain = R.decodeBody(e.resBody, header(e.resHeaders, 'content-encoding'));
+  const plain = R.decodeBody(e.resBody, header(e.resHeaders, 'content-encoding'), e.resTruncated);
   const content = { size: plain?.length || 0, mimeType: header(e.resHeaders, 'content-type') || '' };
   if (plain?.length) {
     const text = R.bufToText(plain);

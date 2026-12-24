@@ -83,15 +83,37 @@ function parseRawResponse(raw) {
   return { status: Number(m[1]), statusText: m[2], headers: parseHeaderLines(rest), body };
 }
 
-function decodeBody(buf, encoding) {
+const MAX_DECODED = 64 * 1024 * 1024; // a small body can unpack to gigabytes
+const Z = zlib.constants;
+
+// Undo Content-Encoding. partial: the end is missing, return what can be read. Returns null if it does not work.
+function unpack(buf, encoding, partial = false) {
   if (!buf || !buf.length) return buf;
-  const enc = String(encoding || '').toLowerCase().trim();
+  const o = { maxOutputLength: MAX_DECODED };
+  const flush = (v) => (partial ? { ...o, finishFlush: v } : o);
+  const steps = String(encoding || '').toLowerCase().split(',').map((s) => s.trim()).filter((s) => s && s !== 'identity');
   try {
-    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf);
-    if (enc === 'deflate') { try { return zlib.inflateSync(buf); } catch { return zlib.inflateRawSync(buf); } }
-    if (enc === 'br') return zlib.brotliDecompressSync(buf);
-    if (enc === 'zstd' && zlib.zstdDecompressSync) return zlib.zstdDecompressSync(buf);
-  } catch { /* show as is */ }
+    for (const enc of steps.reverse()) {
+      if (enc === 'gzip' || enc === 'x-gzip') buf = zlib.gunzipSync(buf, flush(Z.Z_SYNC_FLUSH));
+      else if (enc === 'deflate') { try { buf = zlib.inflateSync(buf, flush(Z.Z_SYNC_FLUSH)); } catch { buf = zlib.inflateRawSync(buf, flush(Z.Z_SYNC_FLUSH)); } }
+      else if (enc === 'br') buf = zlib.brotliDecompressSync(buf, flush(Z.BROTLI_OPERATION_FLUSH));
+      else if (enc === 'zstd' && zlib.zstdDecompressSync) buf = zlib.zstdDecompressSync(buf, flush(Z.ZSTD_e_flush));
+      else return null;
+    }
+    return buf;
+  } catch { return null; }
+}
+
+// For display: unreadable bodies are shown as they are
+const decodeBody = (buf, encoding, partial) => unpack(buf, encoding, partial) ?? buf;
+
+// Drop a character that was cut in half at the end
+function trimCut(buf) {
+  for (let i = 1; i <= 3 && i <= buf.length; i++) {
+    const c = buf[buf.length - i];
+    if (c >= 0xc0) return buf.subarray(0, buf.length - i);
+    if (c < 0x80) break;
+  }
   return buf;
 }
 
@@ -99,13 +121,13 @@ function decodeBody(buf, encoding) {
 function bodyForDisplay(buf, headers, truncated) {
   if (!buf || !buf.length) return '';
   const enc = headers.find(([k]) => k.toLowerCase() === 'content-encoding')?.[1];
-  const plain = decodeBody(buf, enc);
-  const text = bufToText(plain);
+  const plain = decodeBody(buf, enc, truncated);
+  const text = bufToText(truncated ? trimCut(plain) : plain);
   const note = truncated ? '\n\n[... truncated]' : '';
   return text == null ? BINARY_PLACEHOLDER : text + note;
 }
 
 module.exports = {
   BINARY_PLACEHOLDER, bufToText, pairsFromRaw, buildRawRequest, parseRawRequest,
-  buildRawResponse, parseRawResponse, decodeBody, bodyForDisplay,
+  buildRawResponse, parseRawResponse, unpack, decodeBody, bodyForDisplay,
 };
