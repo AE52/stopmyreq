@@ -78,6 +78,7 @@ function view(orig = false) {
   const box = $('wsText');
   const text = shown ? (orig ? shown.original : shown.text) : '';
   box.dataset.raw = text;
+  box.dataset.n = sel ?? '';
   box.replaceChildren(shown ? document.createTextNode(text) : el('span', 'placeholder', 'Select a message on the left.'));
   if (shown?.truncated && !orig) box.append(el('span', 't-note', '\n[only the first part was kept]'));
   box.scrollTop = 0;

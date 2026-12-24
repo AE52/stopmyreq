@@ -75,7 +75,7 @@ const SEND_SOURCES = {
   // Only HTTP requests can be sent again, not a WebSocket or a tunnel
   hReq: () => ({ label: `History #${hSel} request${isOriginal('hReqVer') ? ', original' : ''}`, url: hist.get(hSel)?.kind === 'http' ? $('hReq').dataset.url : '' }),
   hRes: () => ({ label: `History #${hSel} response${isOriginal('hResVer') ? ', original' : ''}` }),
-  wsText: () => ({ label: `History #${hSel}, ${$('wsTitle').textContent}${isOriginal('wsVer') ? ', original' : ''}` }),
+  wsText: () => ({ label: `History #${hSel}, message ${$('wsText').dataset.n}${isOriginal('wsVer') ? ', original' : ''}` }),
   rReq: () => ({ label: 'Repeater request', url: requestTarget($('rReq').value, rScheme).split(' ')[1] }),
   rRes: () => ({ label: `Repeater response, send ${(rt.tab?.pos ?? 0) + 1}` }),
 };
