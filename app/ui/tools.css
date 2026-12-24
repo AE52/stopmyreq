@@ -176,6 +176,25 @@ td.risk { color: var(--yellow); }
 .modal h3 { margin: 0; font-size: 15px; }
 .modal label.check { white-space: normal; color: var(--text); }
 
+/* ---------- scripts ---------- */
+
+.split > .pane.sp-edit { flex: 1 1 54%; }
+.split > .pane.sp-out { flex: 1 1 46%; }
+.sp-edit .pane-head, .sp-out .pane-head { height: 38px; }
+.sp-edit .pane-head input:not([type]) { height: 26px; min-width: 0; }
+.sp-edit .check { flex: none; }
+.sp-out .pane-head select { min-width: 0; }
+.sp-from { padding: 7px 12px; border-bottom: 1px solid var(--line); background: rgba(245, 184, 61, .1); color: var(--yellow); font-size: 12px; flex: none; }
+.ru-item .rtext.bad { color: #ff8b8b; opacity: 1; }
+.sp-log, .sp-help { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; user-select: text; font-size: 12px; }
+.sp-line { display: grid; grid-template-columns: max-content 110px minmax(0, 1fr); gap: 10px; padding: 2px 0; }
+.sp-text { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-line.bad .sp-text { color: #ff8b8b; }
+.sp-help p { margin: 0 0 8px; color: var(--text-2); line-height: 1.5; }
+.sp-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0 0 10px; line-height: 1.5; }
+.sp-help dt { font: 12px/1.5 var(--mono); }
+.sp-help dd { margin: 0; color: var(--text-2); }
+
 /* ---------- browsers in settings ---------- */
 
 .notes { display: flex; flex-direction: column; gap: 6px; }

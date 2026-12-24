@@ -184,6 +184,8 @@ function diffLines(a, b) {
   return out;
 }
 
+window.lineDiff = diffLines; // also used by scripts.js
+
 const DIFF_CHARS = 200000;
 function renderTest() {
   const s = ruResult?.sample;
@@ -217,7 +219,7 @@ onDetail.push((d) => {
   if (!d) { $('hReqVer').classList.add('hidden'); $('hResVer').classList.add('hidden'); return; }
   versionSwitch('hReqVer', 'hReq', d.request, d.originalRequest);
   versionSwitch('hResVer', 'hRes', d.response, d.originalResponse);
-  const by = [...new Set(d.changes.map((c) => `Rule ${c.name || c.index + 1}${c.error ? `: ${c.error}` : ''}`))];
+  const by = [...new Set(d.changes.map((c) => `${c.index < 0 ? c.name : `Rule ${c.name || c.index + 1}`}${c.error ? `: ${c.error}` : ''}`))];
   if (d.editedByHand) by.push('Edited by hand');
   $('hReqVer').title = $('hResVer').title = by.join('\n');
 });
