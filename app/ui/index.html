@@ -143,12 +143,12 @@
           <div class="gutter"></div>
           <div class="split h inner" data-split="history-detail">
             <div class="pane">
-              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button><button class="icon-btn" data-compare="hReq" title="Add to Compare">Compare</button></div>
+              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button><button class="icon-btn" data-send="hReq" title="Use this in another tool">Send to ▾</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button><button class="icon-btn" data-compare="hRes" title="Add to Compare">Compare</button></div>
+              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button><button class="icon-btn" data-send="hRes" title="Use this in another tool">Send to ▾</button></div>
               <pre id="hRes" class="code view"></pre>
             </div>
           </div>
@@ -173,12 +173,12 @@
         </div>
         <div class="split h" data-split="repeater">
           <div class="pane">
-            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span><button id="btnRCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-compare="rReq" title="Add to Compare">Compare</button></div>
+            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span><button id="btnRCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-send="rReq" title="Use this in another tool">Send to ▾</button></div>
             <textarea id="rReq" class="code" spellcheck="false"></textarea>
           </div>
           <div class="gutter"></div>
           <div class="pane">
-            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button><button class="icon-btn" data-compare="rRes" title="Add to Compare">Compare</button></div>
+            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button><button class="icon-btn" data-send="rRes" title="Use this in another tool">Send to ▾</button></div>
             <pre id="rRes" class="code view"></pre>
           </div>
         </div>
@@ -277,5 +277,6 @@
   <script src="compare.js"></script>
   <script src="converter.js"></script>
   <script src="checks.js"></script>
+  <script src="runner.js"></script>
 </body>
 </html>

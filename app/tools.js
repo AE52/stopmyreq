@@ -5,9 +5,17 @@ const { diff } = require('./diff');
 const { runChain, listOps } = require('./convert');
 const { FindingStore, toHtml, toJson } = require('./findings');
 const { PassiveChecks } = require('./passive');
+const { Gate } = require('./send');
+const { Runner, listSteps } = require('./runner');
+
+// Without the scope module nothing is in scope, so nothing that needs it can run
+let Scope = null;
+try { ({ Scope } = require('./scope')); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+const NO_SCOPE = { empty: true, matches: () => false };
+const MAX_FILE = 10 * 1024 * 1024;
 
 class Tools {
-  // { dir, proxy, settings, version, send(msg), saveFile({ title, name, ext, text }) }
+  // { dir, proxy, settings, version, send(msg), saveFile({ title, name, ext, text }), openFile({ title, max }) }
   constructor(ctx) {
     this.ctx = ctx;
     const { proxy } = ctx;
@@ -20,6 +28,10 @@ class Tools {
     proxy.on('history', (items) => { for (const h of items) if (h.done) passive.add(proxy.history.get(h.id)); });
 
     const repeater = this.repeater = new RepeaterStore(path.join(ctx.dir, 'repeater.json'));
+    const gate = this.gate = new Gate({ scope: () => this.scope(), killed: () => !!ctx.settings?.kill });
+    const runner = this.runner = new Runner({ gate });
+    runner.on('change', (data) => ctx.send?.({ type: 'runner', data }));
+
     this.cmds = {
       rtState: () => repeater.state(),
       rtAdd: (m) => repeater.add(m.tab),
@@ -36,7 +48,32 @@ class Tools {
       findings: () => ({ items: findings.list(), dropped: findings.dropped, checked: passive.checked, skipped: passive.skipped }),
       clearFindings: () => findings.clear(),
       exportFindings: (m) => this.exportFindings(m.format, m.ids),
+      runnerState: () => ({ ...runner.state(), rows: runner.rows, steps: listSteps() }),
+      runnerPreview: (m) => runner.preview(m.cfg),
+      runnerStart: (m) => runner.start(m.cfg),
+      runnerPause: () => runner.pause(),
+      runnerResume: () => runner.resume(),
+      runnerStop: () => runner.stop(),
+      runnerClear: () => runner.clear(),
+      runnerDetail: (m) => runner.detail(m.n),
+      runnerFile: async () => {
+        const f = await ctx.openFile({ title: 'Choose a payload file', max: MAX_FILE });
+        return f && runner.addFile(f.name, f.text);
+      },
     };
+  }
+
+  // The rules can change at any time, so build the scope again when they do
+  scope() {
+    const rules = this.ctx.settings?.scopeRules;
+    if (!Scope) return NO_SCOPE;
+    if (!this.scopeNow || this.scopeRules !== rules) { this.scopeRules = rules; this.scopeNow = new Scope(rules || []); }
+    return this.scopeNow;
+  }
+
+  // Kill switch and quit: end everything that sends on its own
+  stopAll(reason) {
+    this.runner.stop(reason);
   }
 
   has(cmd) { return Object.hasOwn(this.cmds, cmd); }
@@ -64,6 +101,7 @@ class Tools {
 
   // Before quit
   close() {
+    this.stopAll('The app is closing');
     this.repeater.flush();
   }
 }

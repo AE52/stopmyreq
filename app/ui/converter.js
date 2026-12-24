@@ -94,6 +94,8 @@ $('vIn').oninput = () => { clearTimeout(vTimer); vTimer = setTimeout(runConverte
 $('vAdd').onchange = (e) => { if (e.target.value) addStep(e.target.value); e.target.value = ''; };
 $('vClear').onclick = () => { vSteps = []; runConverter(); };
 
+sendTargets.push({ label: 'Converter', run: ({ text }) => toConverter(text) });
+
 call('convertOps').then((ops) => {
   vOps = new Map(ops.map((o) => [o.id, o]));
   for (const group of new Set(ops.map((o) => o.group))) {
@@ -115,40 +117,17 @@ function selectedText() {
   return String(window.getSelection() || '');
 }
 
-let selMenu = null;
-const closeSelMenu = () => { selMenu?.remove(); selMenu = null; };
-
-function openSelMenu(x, y, items) {
-  closeSelMenu();
-  selMenu = el('div', 'ctx');
-  for (const [label, fn, hint] of items) {
-    const b = el('button', '', label);
-    if (hint) b.append(el('kbd', '', hint));
-    b.onmousedown = (e) => e.preventDefault(); // keep the selection
-    b.onclick = () => { closeSelMenu(); fn(); };
-    selMenu.append(b);
-  }
-  document.body.append(selMenu);
-  const r = selMenu.getBoundingClientRect();
-  selMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
-  selMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
-}
-
 document.addEventListener('contextmenu', (e) => {
   const text = selectedText();
-  if (!text || !e.target.closest('.code, pre, input, textarea, .diff')) return closeSelMenu();
+  if (!text || !e.target.closest('.code, pre, input, textarea, .diff')) return closeMenu();
   e.preventDefault();
-  openSelMenu(e.clientX, e.clientY, [
+  openMenu(e.clientX, e.clientY, [
     ['Convert selection', () => toConverter(text), IS_MAC ? '⌘E' : 'Ctrl+E'],
     ['Compare selection', () => toCompare(text, 'Selected text')],
     ['Copy', () => copyText(text)],
   ]);
 });
-document.addEventListener('mousedown', (e) => { if (selMenu && !selMenu.contains(e.target)) closeSelMenu(); });
-window.addEventListener('blur', closeSelMenu);
-document.addEventListener('scroll', closeSelMenu, true);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeSelMenu();
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyE') {
     const text = selectedText();
     if (text) { e.preventDefault(); toConverter(text); } else toast('Select some text first', 'error');

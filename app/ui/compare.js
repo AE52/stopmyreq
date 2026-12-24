@@ -136,13 +136,7 @@ $('btnCSwap').onclick = () => {
 };
 $('btnCClear').onclick = () => { setSlot('A', ''); setSlot('B', ''); runCompare(); };
 
-const COMPARE_LABELS = {
-  hReq: () => `History #${hSel} request`, hRes: () => `History #${hSel} response`,
-  rReq: () => 'Repeater request', rRes: () => `Repeater response, send ${(rt.tab?.pos ?? 0) + 1}`,
-};
-for (const b of document.querySelectorAll('[data-compare]')) {
-  b.onclick = () => toCompare(viewText(b.dataset.compare), COMPARE_LABELS[b.dataset.compare]());
-}
+sendTargets.push({ label: 'Compare', run: ({ text, label }) => toCompare(text, label) });
 $('btnRPair').onclick = async () => {
   try {
     const { a, b } = await call('rtPair', { id: rt.active });

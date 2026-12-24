@@ -96,6 +96,7 @@ async function applySettings(patch) {
 
   if (S.kill !== prev.kill) {
     if (S.kill) {
+      tools.stopAll('The kill switch is on');
       // Close sockets first, pausing the network process can take a moment on Windows
       await proxy.applyKill();
       if (S.freezeOnKill) frozenCount = await freezeBrowsers(true, S.browsers);
@@ -209,6 +210,14 @@ async function saveFile({ title, name, ext, text }) {
   return filePath;
 }
 
+// Open dialog for a text file: { name, text }, or null if cancelled
+async function openFile({ title, max }) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { title, properties: ['openFile'] });
+  if (canceled || !filePaths[0]) return null;
+  if (fs.statSync(filePaths[0]).size > max) throw new Error(`The file is larger than ${Math.round(max / 1048576)} MB`);
+  return { name: path.basename(filePaths[0]), text: fs.readFileSync(filePaths[0], 'utf8') };
+}
+
 // ---------- IPC ----------
 
 async function handle(msg) {
@@ -303,7 +312,7 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
-  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile });
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
     proxy, status, version: app.getVersion(),

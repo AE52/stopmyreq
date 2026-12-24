@@ -80,3 +80,34 @@ select:focus { border-color: var(--accent); outline: none; }
 .fd-head { display: flex; align-items: center; gap: 10px; }
 .fd-url { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
 .fd-url code { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- runner ---------- */
+
+.toolbar.sub { padding-top: 0; }
+.filter.short { width: 170px; }
+.notebar { margin: 0 16px 10px; padding: 7px 12px; border-radius: 6px; background: rgba(245, 184, 61, .1); color: #f7cd72; flex: none; }
+.segmented.tiny button { height: 18px; padding: 0 8px; font-size: 11px; }
+.pane-head .segmented { flex: none; }
+button.stop-on { background: var(--red); border-color: var(--red); color: #fff; }
+button.stop-on:hover { background: #ff5f5f; }
+progress { width: 120px; height: 6px; appearance: none; border: none; border-radius: 3px; overflow: hidden; background: var(--panel-2); }
+progress::-webkit-progress-bar { background: var(--panel-2); }
+progress::-webkit-progress-value { background: var(--accent); }
+.form { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.form > * { flex: none; }
+.form .field input { width: 100%; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.nlists { display: flex; flex-direction: column; gap: 10px; }
+.nlist { border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; background: var(--bg-2); }
+.nlist-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.nlist-head .segmented { margin-left: auto; flex: none; }
+.nlist-text { width: 100%; height: 92px; resize: vertical; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; font: 12px/1.5 var(--mono); user-select: text; }
+.nsteps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.nsteps select { height: 24px; font-size: 12px; padding: 0 4px; }
+.nstep { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 3px 0 9px; border-radius: 5px; background: var(--panel-2); font-size: 12px; }
+.nstep input { width: 84px; height: 18px; padding: 0 5px; font: 11px var(--mono); }
+#nTable th { cursor: pointer; }
+#nTable th::after { content: attr(data-dir); margin-left: 4px; font-size: 8px; }
+td.hit { color: var(--green); font-weight: 600; }

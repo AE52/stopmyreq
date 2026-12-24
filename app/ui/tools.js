@@ -36,3 +36,49 @@ function segmented(id, onPick) {
 const fail = (e) => toast(cleanErr(e), 'error');
 const viewText = (id) => ($(id).tagName === 'TEXTAREA' ? $(id).value : $(id).dataset.raw || '');
 const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+
+// ---------- small menus ----------
+
+let menuBox = null;
+const closeMenu = () => { menuBox?.remove(); menuBox = null; };
+
+function openMenu(x, y, items) {
+  closeMenu();
+  menuBox = el('div', 'ctx');
+  for (const [label, fn, hint] of items) {
+    const b = el('button', '', label);
+    if (hint) b.append(el('kbd', '', hint));
+    b.onmousedown = (e) => e.preventDefault(); // keep the selection
+    b.onclick = () => { closeMenu(); fn(); };
+    menuBox.append(b);
+  }
+  document.body.append(menuBox);
+  const r = menuBox.getBoundingClientRect();
+  menuBox.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
+  menuBox.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
+}
+document.addEventListener('mousedown', (e) => { if (menuBox && !menuBox.contains(e.target)) closeMenu(); });
+window.addEventListener('blur', closeMenu);
+document.addEventListener('scroll', closeMenu, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+// Tools that take a request or text from other screens: { label, request, run({ text, label, url }) }.
+// request: true means it only works with a request.
+const sendTargets = [];
+const SEND_SOURCES = {
+  hReq: () => ({ label: `History #${hSel} request`, url: $('hReq').dataset.url }),
+  hRes: () => ({ label: `History #${hSel} response` }),
+  rReq: () => ({ label: 'Repeater request', url: requestTarget($('rReq').value, rScheme).split(' ')[1] }),
+  rRes: () => ({ label: `Repeater response, send ${(rt.tab?.pos ?? 0) + 1}` }),
+};
+
+function wireSendButton(b) {
+  b.onclick = () => {
+    const text = viewText(b.dataset.send);
+    if (!text) return toast('Nothing to send yet', 'error');
+    const src = SEND_SOURCES[b.dataset.send]();
+    const r = b.getBoundingClientRect();
+    openMenu(r.left, r.bottom + 4, sendTargets.filter((t) => !t.request || src.url).map((t) => [t.label, () => t.run({ text, ...src })]));
+  };
+}
+document.querySelectorAll('[data-send]').forEach(wireSendButton);
