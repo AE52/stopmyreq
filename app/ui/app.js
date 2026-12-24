@@ -497,6 +497,26 @@ function setBrowserChecks(ids) {
   }
 }
 
+// What is different about Firefox and Safari
+let ffShown = false; // the certificate steps open once, when Firefox is picked
+function renderBrowserNotes() {
+  const picked = browserChecks();
+  const freeze = $('sFreeze').checked;
+  const notes = [];
+  if (picked.includes('firefox')) {
+    notes.push([freeze ? 'Firefox has no separate network process, so its windows freeze while the kill switch is on.' : 'Firefox is only blocked at the proxy. Connections that go past it stay open, unless you turn on the pause below.']);
+    if (!ffShown) $('ffHelp').open = true;
+  }
+  ffShown = picked.includes('firefox');
+  if (picked.includes('safari')) {
+    if (browserList.find((b) => b.id === 'safari')?.unsure) {
+      notes.push(["Safari is running, but StopMyReq can't tell which network process belongs to it. It pauses none of them, because other apps have one with the same name, "
+        + 'and lets the requests through. To block Safari anyway, turn off "Only these browsers".', 'warn']);
+    } else notes.push(["Safari's network process has the same name as the ones of other apps. Only Safari's own is paused."]);
+  }
+  $('sBrowserNotes').replaceChildren(...notes.map(([text, cls]) => el('p', cls || '', text)));
+}
+
 const browserChecks = () => [...$('sBrowsers').querySelectorAll('input:checked')].map((i) => i.value);
 
 async function loadBrowsers() {
@@ -547,6 +567,7 @@ function validateRegex() {
 }
 
 function updateSaveBar() {
+  renderBrowserNotes();
   const dirty = settingsDirty();
   const valid = validateRegex();
   $('btnSave').disabled = !dirty || !valid;

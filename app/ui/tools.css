@@ -175,3 +175,14 @@ td.risk { color: var(--yellow); }
 .modal { width: 440px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
 .modal h3 { margin: 0; font-size: 15px; }
 .modal label.check { white-space: normal; color: var(--text); }
+
+/* ---------- browsers in settings ---------- */
+
+.notes { display: flex; flex-direction: column; gap: 6px; }
+.notes:empty { display: none; }
+.notes p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.notes .warn { color: var(--yellow); }
+.more summary { cursor: pointer; font-weight: 500; }
+.more p, .more ol { margin: 8px 0 0; color: var(--text-2); line-height: 1.5; }
+.more ol { padding-left: 20px; }
+.more li { margin-bottom: 4px; }

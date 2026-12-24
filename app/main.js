@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
-const { SystemProxy, freezeBrowsers, networkPids } = require('./system');
+const { SystemProxy, freezeBrowsers: pauseBrowsers, inspect } = require('./system');
 const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
@@ -15,6 +15,10 @@ const { cleanRules: cleanReplaceRules } = require('./rules');
 const { trafficCommands } = require('./traffic');
 
 const isMac = process.platform === 'darwin';
+
+// Testing: leave OS settings and other processes alone
+const HANDS_OFF = !!process.env.SMR_NO_SYSPROXY;
+const freezeBrowsers = HANDS_OFF ? async () => 0 : pauseBrowsers;
 
 // A second copy would undo the first one's proxy settings, so only allow one
 const gotLock = app.requestSingleInstanceLock();
@@ -277,8 +281,8 @@ async function handle(msg) {
       return proxy.caTrusted;
     case 'revealCA': return shell.showItemInFolder(ca.certPath);
     case 'browsers': {
-      const running = new Set((await networkPids()).map((p) => p.browser));
-      return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
+      const { running, unsure } = await inspect();
+      return BROWSERS.filter((b) => isMac || !b.macOnly).map((b) => ({ id: b.id, name: b.name, running: running.includes(b.id), unsure: unsure.includes(b.id), supported: isMac || b.win.length > 0 }));
     }
     default:
       if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
@@ -305,7 +309,7 @@ app.whenReady().then(async () => {
   const dir = app.getPath('userData');
   settingsFile = path.join(dir, 'settings.json');
   S = loadSettings();
-  if (process.env.SMR_NO_SYSPROXY) S.systemProxy = false; // testing: leave OS settings alone
+  if (HANDS_OFF) S.systemProxy = false;
   sysProxy = new SystemProxy(path.join(dir, 'saved-proxy.json'));
   sysProxy.ourPort = S.port;
   await sysProxy.recover();
