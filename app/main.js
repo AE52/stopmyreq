@@ -10,6 +10,9 @@ const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
 const { Tools } = require('./tools');
+const { migrateScope, cleanRules } = require('./scope');
+const { cleanRules: cleanReplaceRules } = require('./rules');
+const { trafficCommands } = require('./traffic');
 
 const isMac = process.platform === 'darwin';
 
@@ -27,8 +30,13 @@ const DEFAULTS = {
   capture: true,
   intercept: false,
   interceptResponses: false,
+  interceptMessages: false, // WebSocket messages
   kill: false,
-  scope: '',
+  scope: '',           // extra intercept filter (regex)
+  scopeRules: [],      // target scope, see scope.js
+  interceptInScope: false,
+  captureInScope: false,
+  replaceRules: [],    // match and replace, see rules.js
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
@@ -41,7 +49,7 @@ const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy, mcp, tools;
+let win, tray, proxy, ca, sysProxy, mcp, traffic, tools;
 let mcpTokenFile;
 let S;
 let settingsFile;
@@ -50,9 +58,11 @@ let frozenCount = 0;
 
 function loadSettings() {
   let s;
-  try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), kill: false, intercept: false }; }
+  try { s = { ...DEFAULTS, ...migrateScope(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))), kill: false, intercept: false }; }
   catch { s = { ...DEFAULTS }; }
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
+  s.scopeRules = cleanRules(s.scopeRules);
+  s.replaceRules = cleanReplaceRules(s.replaceRules);
   return s;
 }
 
@@ -112,10 +122,14 @@ async function applySettings(patch) {
   if (!S.intercept && prev.intercept) {
     for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' });
   }
+  if (!S.interceptMessages && prev.interceptMessages) {
+    for (const it of [...proxy.queue.values()]) if (it.stage === 'message') proxy.decide(it.id, { action: 'forward' });
+  }
   if (S.systemProxy !== prev.systemProxy) {
     if (S.systemProxy) await sysProxy.enable(proxy.port);
     else await sysProxy.restore();
   }
+  if (S.scopeRules !== prev.scopeRules) proxy.refreshHistory();
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
   if (S.mcp !== prev.mcp || S.mcpPort !== prev.mcpPort) await restartMcp();
   refreshUi();
@@ -268,6 +282,7 @@ async function handle(msg) {
       return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
     }
     default:
+      if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
       if (tools.has(msg.cmd)) return tools.handle(msg);
       throw new Error(`Unknown command: ${msg.cmd}`);
   }
@@ -300,10 +315,16 @@ app.whenReady().then(async () => {
   ca = new CertAuthority(path.join(dir, 'ca'));
   proxy = new InterceptProxy({ ca, settings: S });
   proxy.caTrusted = await ca.isTrusted();
-  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear']) {
+  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear', 'messages']) {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
+  traffic = trafficCommands({
+    proxy, settings: () => S, setSettings, version: app.getVersion(),
+    pickSave: async (o) => { const r = await dialog.showSaveDialog(win, o); return r.canceled ? '' : r.filePath; },
+    pickOpen: async (o) => { const r = await dialog.showOpenDialog(win, { ...o, properties: ['openFile'] }); return r.canceled ? '' : r.filePaths[0]; },
+    sections: {}, // name: { get, set } of features that keep data in this process and want it in project files
+  });
 
   try {
     await proxy.start(S.port);

@@ -78,7 +78,8 @@ function buildTools(app) {
           if (f && !`${h.method} ${h.url} ${h.status ?? ''} ${h.mime} ${h.process}`.toLowerCase().includes(f)) continue;
           out.push({ id: h.id, time: new Date(h.ts).toISOString(), method: h.kind === 'ws' ? 'WS' : h.method, url: h.url,
             status: h.status, error: h.error || undefined, type: h.mime || undefined, size: h.size || undefined,
-            ms: h.ms, process: h.process || undefined, edited: h.edited || undefined });
+            ms: h.ms, process: h.process || undefined, edited: h.edited || undefined,
+            note: h.note || undefined });
         }
         const limit = Math.min(500, a.limit || 50);
         return { total: out.length, requests: out.slice(-limit) };
@@ -96,6 +97,10 @@ function buildTools(app) {
         entry(a.id);
         const d = proxy.detail(a.id);
         const max = a.max_chars || 20000;
+        if (d.kind === 'ws') {
+          const list = proxy.messages(a.id).items.slice(-100).map((m) => `${m.dir === 'out' ? '> ' : '< '}[${m.type}, ${m.size} bytes${m.state ? `, ${m.state}` : ''}] ${m.preview}`);
+          d.response += `\n--- last messages (> sent by the browser, < sent by the server) ---\n${list.join('\n') || '(none)'}`;
+        }
         return `# ${d.url}\n\n--- request ---\n${clip(d.request, max)}\n\n--- response ---\n${clip(d.response, max)}`;
       },
     },

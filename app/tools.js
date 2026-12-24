@@ -10,11 +10,8 @@ const { Runner, listSteps } = require('./runner');
 const { TokenCollector } = require('./tokens');
 const { analyse } = require('./randomness');
 const { ActiveChecks } = require('./active');
+const { Scope } = require('./scope');
 
-// Without the scope module nothing is in scope, so nothing that needs it can run
-let Scope = null;
-try { ({ Scope } = require('./scope')); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
-const NO_SCOPE = { empty: true, matches: () => false };
 const MAX_FILE = 10 * 1024 * 1024;
 
 class Tools {
@@ -91,7 +88,6 @@ class Tools {
   // The rules can change at any time, so build the scope again when they do
   scope() {
     const rules = this.ctx.settings?.scopeRules;
-    if (!Scope) return NO_SCOPE;
     if (!this.scopeNow || this.scopeRules !== rules) { this.scopeRules = rules; this.scopeNow = new Scope(rules || []); }
     return this.scopeNow;
   }

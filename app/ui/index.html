@@ -6,6 +6,7 @@
   <title>StopMyReq</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="traffic.css">
 </head>
 <body>
   <aside class="sidebar">
@@ -23,6 +24,14 @@
       <button data-tab="history">
         <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
         <span>History</span><span id="hCount" class="badge"></span>
+      </button>
+      <button data-tab="sites">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><rect x="14" y="17" width="7" height="5" rx="1"/><path d="M6 8v11.5h8M6 12.5h8"/></svg>
+        <span>Sites</span>
+      </button>
+      <button data-tab="rules">
+        <svg viewBox="0 0 24 24"><path d="M4 7h11M12 3l4 4-4 4M20 17H9M12 13l-4 4 4 4"/></svg>
+        <span>Rules</span><span id="ruCount" class="badge"></span>
       </button>
       <button data-tab="repeater">
         <svg viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
@@ -62,6 +71,16 @@
 
       <div class="topbar-spacer"></div>
       <span id="frozenInfo" class="chip danger hidden"></span>
+      <div class="menu-box">
+        <button id="btnProject" aria-haspopup="menu" aria-expanded="false"><span id="prName" class="ellipsis">Project</span><span class="menu-caret">▾</span></button>
+        <div id="prMenu" class="menu hidden" role="menu">
+          <button role="menuitem" id="prOpen">Open project… <kbd>⌘O</kbd></button>
+          <button role="menuitem" id="prSave">Save project <kbd>⌘S</kbd></button>
+          <button role="menuitem" id="prSaveAs">Save project as…</button>
+          <hr>
+          <button role="menuitem" id="prHar">Import HAR…</button>
+        </div>
+      </div>
     </header>
 
     <div id="killBar" class="killbar hidden">
@@ -82,7 +101,9 @@
           <div class="sep"></div>
           <button id="btnQToRepeater">Send to Repeater</button>
           <div class="toolbar-spacer"></div>
-          <label class="check"><input type="checkbox" id="chkResponses"> Intercept responses too</label>
+          <span class="muted">Also hold</span>
+          <label class="check"><input type="checkbox" id="chkResponses"> Responses</label>
+          <label class="check" title="WebSocket messages in both directions"><input type="checkbox" id="chkMessages"> WebSocket</label>
         </div>
 
         <div class="split h" data-split="intercept">
@@ -97,7 +118,7 @@
           </div>
           <div class="gutter"></div>
           <div class="pane">
-            <div class="pane-head"><span id="qTitle" class="muted">No request selected</span><span id="qEdited" class="chip hidden">edited</span></div>
+            <div class="pane-head"><span id="qTitle" class="muted ellipsis">No request selected</span><span id="qEdited" class="chip hidden">edited</span></div>
             <textarea id="qEditor" class="code" spellcheck="false" placeholder="Pick a request on the left. You can edit it before you forward it."></textarea>
           </div>
         </div>
@@ -106,11 +127,33 @@
       <!-- History -->
       <section id="history" class="tab">
         <div class="toolbar">
-          <div class="search">
+          <div class="search grow">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-            <input id="hFilter" placeholder="Filter by URL, method, status or process">
-            <button id="hFilterClear" class="icon-btn hidden" title="Clear filter">×</button>
+            <input id="hFilter" placeholder="Search" spellcheck="false">
+            <button id="hFilterClear" class="icon-btn hidden" title="Clear search">×</button>
           </div>
+          <select id="hWhere" aria-label="Where to search" title="Where to search">
+            <option value="list">in the list</option>
+            <option value="headers">in headers</option>
+            <option value="bodies">in bodies</option>
+            <option value="all">everywhere</option>
+          </select>
+          <button id="hRegex" class="toggle mono" title="Regular expression" aria-pressed="false">.*</button>
+          <button id="hCase" class="toggle" title="Match case" aria-pressed="false">Aa</button>
+          <button id="btnFilters" class="toggle" aria-expanded="false">Filters <span id="hFilterCount" class="seg-count"></span></button>
+          <span id="hInfo" class="muted"></span>
+        </div>
+        <div id="hFilters" class="toolbar filters hidden">
+          <label>Method <select id="hMethod"></select></label>
+          <label>Type <select id="hType"></select></label>
+          <label>Size <input id="hMin" type="number" min="0" placeholder="min"> to <input id="hMax" type="number" min="0" placeholder="max"> KB</label>
+          <label>Colour <select id="hColor"></select></label>
+          <label class="check"><input type="checkbox" id="hInScope"> In scope</label>
+          <label class="check"><input type="checkbox" id="hNoted"> With a note</label>
+          <label class="check"><input type="checkbox" id="hChanged"> Changed</label>
+          <button id="btnFiltersReset" class="icon-btn">Reset</button>
+        </div>
+        <div class="toolbar second">
           <div class="segmented" id="hStatus">
             <button data-s="" class="on">All</button>
             <button data-s="2">2xx</button>
@@ -119,10 +162,9 @@
             <button data-s="5">5xx</button>
             <button data-s="err">Errors</button>
           </div>
-          <label class="check"><input type="checkbox" id="hHideStatic" checked> Hide static files</label>
+          <label class="check" title="Hide images, fonts, styles and scripts"><input type="checkbox" id="hHideStatic" checked> Hide static</label>
           <label class="check"><input type="checkbox" id="hFollow" checked> Auto-scroll</label>
           <div class="toolbar-spacer"></div>
-          <span id="hInfo" class="muted"></span>
           <button id="btnHToRepeater">Send to Repeater</button>
           <button id="btnHar" title="Save the requests in the list as a HAR file">Export HAR</button>
           <button id="btnClear" class="danger-ghost">Clear</button>
@@ -136,20 +178,173 @@
             </table>
             <div id="hEmpty" class="empty">
               <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-              <h4>No requests yet</h4>
-              <p>Use your browser as usual. Requests will show up here.</p>
+              <h4 id="hEmptyTitle"></h4>
+              <p id="hEmptyText"></p>
             </div>
           </div>
           <div class="gutter"></div>
-          <div class="split h inner" data-split="history-detail">
+          <div class="split v inner">
+          <div id="hBar" class="note-bar hidden">
+            <span id="hBarId" class="muted"></span>
+            <div id="hColors" class="swatches" role="group" aria-label="Colour"></div>
+            <input id="hNote" class="grow" placeholder="Add a note" aria-label="Note" spellcheck="false">
+            <button id="btnHScope" class="mini" title="Add the host of this request to the scope">Add to scope</button>
+          </div>
+          <div id="wsView" class="split h inner hidden" data-split="history-ws">
+            <div class="pane ws-list-pane">
+              <div class="pane-head"><span>Messages</span><span id="wsInfo" class="muted ellipsis"></span>
+                <button id="btnWsHandshake" class="icon-btn copy" title="Show the request and response that opened the connection">Handshake</button></div>
+              <div id="wsList" class="ws-list" tabindex="0" role="listbox" aria-label="Messages"></div>
+              <div id="wsEmpty" class="empty"><p>No messages yet.</p></div>
+            </div>
+            <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button><button class="icon-btn" data-send="hReq" title="Use this in another tool">Send to ▾</button></div>
+              <div class="pane-head"><span id="wsTitle" class="ellipsis">Message</span>
+                <div class="segmented mini hidden" id="wsVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div>
+                <button class="icon-btn copy" data-copy="wsText">Copy</button></div>
+              <pre id="wsText" class="code view"></pre>
+              <div id="wsSend" class="ws-send">
+                <select id="wsDir" aria-label="Where to send"><option value="out">To server</option><option value="in">To browser</option></select>
+                <select id="wsKind" aria-label="Kind of message"><option value="text">Text</option><option value="binary">Hex bytes</option></select>
+                <textarea id="wsInput" rows="1" placeholder="Message" aria-label="Message to send" spellcheck="false"></textarea>
+                <button id="btnWsSend" class="mini primary">Send</button>
+              </div>
+            </div>
+          </div>
+          <div id="httpView" class="split h inner" data-split="history-detail">
+            <div class="pane">
+              <div class="pane-head"><span>Request</span><button id="btnWsBack" class="icon-btn hidden">Back to messages</button><div class="segmented mini hidden" id="hReqVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button><button class="icon-btn" data-send="hReq" title="Use this in another tool">Send to ▾</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button><button class="icon-btn" data-send="hRes" title="Use this in another tool">Send to ▾</button></div>
+              <div class="pane-head"><span>Response</span><div class="segmented mini hidden" id="hResVer"><button data-v="now" class="on">Changed</button><button data-v="orig">Original</button></div><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button><button class="icon-btn" data-send="hRes" title="Use this in another tool">Send to ▾</button></div>
               <pre id="hRes" class="code view"></pre>
+            </div>
+          </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sites: site map and scope -->
+      <section id="sites" class="tab">
+        <div class="toolbar">
+          <div class="segmented" id="siView">
+            <button data-v="map" class="on">Site map</button>
+            <button data-v="scope">Scope <span id="scCount" class="seg-count"></span></button>
+          </div>
+          <div id="siTools" class="tools">
+            <div class="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input id="siFilter" placeholder="Find a site or path" spellcheck="false">
+            </div>
+            <label class="check"><input type="checkbox" id="siInScope"> In scope only</label>
+          </div>
+          <div class="toolbar-spacer"></div>
+          <span id="siInfo" class="muted"></span>
+        </div>
+
+        <div id="siMap" class="split h" data-split="sites">
+          <div class="pane tree-pane">
+            <div id="siTree" class="tree" role="tree" tabindex="0"></div>
+            <div id="siEmpty" class="empty"><h4 id="siEmptyTitle"></h4><p id="siEmptyText"></p></div>
+          </div>
+          <div class="gutter"></div>
+          <div class="pane">
+            <div class="pane-head"><span id="siTitle" class="ellipsis muted">Nothing selected</span><button id="btnSiCopy" class="icon-btn copy">Copy URL</button></div>
+            <div id="siDetail" class="site-detail hidden">
+              <div id="siFacts" class="facts"></div>
+              <div class="row wrap">
+                <button id="btnSiAdd" class="primary">Add to scope</button>
+                <button id="btnSiExclude">Exclude from scope</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th class="c-id">#</th><th class="c-m">Method</th><th>Path</th><th class="c-s">Status</th><th class="c-n">Size</th></tr></thead>
+                  <tbody id="siRows"></tbody>
+                </table>
+              </div>
+              <div id="siMore" class="muted small-note"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="siScope" class="scope-view hidden">
+          <div class="card wide">
+            <div class="card-head"><h3>Scope rules</h3><span id="scState" class="chip"></span></div>
+            <p class="desc">Say which hosts belong to your test. Exclude rules win over include rules.
+              In simple mode * stands for any text: <code>example.com</code>, <code>*.example.com</code>, <code>localhost:3000</code>. A path covers everything below it.
+              In regex mode the host has to match completely, the path is searched in the path and query.</p>
+            <div id="scRules" class="rule-list"></div>
+            <div class="row wrap">
+              <button id="btnScInclude" class="primary">Add include rule</button>
+              <button id="btnScExclude">Add exclude rule</button>
+            </div>
+            <label class="field"><span>Test a URL</span>
+              <span class="row"><input id="scTest" class="grow" placeholder="https://example.com/path" spellcheck="false"><span id="scTestResult" class="chip hidden"></span></span></label>
+          </div>
+          <div class="card wide">
+            <h3>Use the scope for</h3>
+            <label class="opt"><input type="checkbox" id="scIntercept"><span class="track"></span>
+              <span><b>Intercept only requests in scope</b><small>Everything else passes through without stopping.</small></span></label>
+            <label class="opt"><input type="checkbox" id="scCapture"><span class="track"></span>
+              <span><b>Record only requests in scope</b><small>Other requests do not show up in History. The kill switch still stops them.</small></span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Rules: match and replace -->
+      <section id="rules" class="tab">
+        <div class="toolbar">
+          <button id="btnRuAdd" class="primary">Add rule</button>
+          <button id="btnRuCopy">Duplicate</button>
+          <button id="btnRuUp" title="Run this rule earlier">Move up</button>
+          <button id="btnRuDown" title="Run this rule later">Move down</button>
+          <button id="btnRuDel" class="danger-ghost">Delete</button>
+          <div class="toolbar-spacer"></div>
+          <span id="ruState" class="muted"></span>
+        </div>
+        <div class="split h" data-split="rules">
+          <div class="pane rules-pane">
+            <div id="ruList" class="ru-list"></div>
+            <div id="ruEmpty" class="empty">
+              <h4>No rules</h4>
+              <p>Rules change requests and responses by themselves while they pass through, from top to bottom.</p>
+              <button id="btnRuFirst" class="primary">Add rule</button>
+            </div>
+          </div>
+          <div class="gutter"></div>
+          <div class="stack">
+            <div id="ruForm" class="pane ru-form hidden">
+              <div class="ru-grid">
+                <label for="ruName">Name</label><input id="ruName" placeholder="Optional" spellcheck="false">
+                <label for="ruWhere">Change</label>
+                <div class="row wrap">
+                  <select id="ruWhere">
+                    <option value="req-url">Request URL</option>
+                    <option value="req-header">Request header</option>
+                    <option value="req-body">Request body</option>
+                    <option value="res-status">Response status</option>
+                    <option value="res-header">Response header</option>
+                    <option value="res-body">Response body</option>
+                  </select>
+                  <select id="ruMode" aria-label="How to search"><option value="text">Text</option><option value="regex">Regex</option></select>
+                  <label class="check"><input type="checkbox" id="ruCase"> Ignore case</label>
+                  <label class="check"><input type="checkbox" id="ruScope"> Only in scope</label>
+                </div>
+                <label for="ruFind">Find</label><input id="ruFind" class="mono" spellcheck="false">
+                <label for="ruReplace">Replace with</label><input id="ruReplace" class="mono" spellcheck="false">
+                <span></span><span id="ruHint" class="muted small-note"></span>
+              </div>
+            </div>
+            <div class="pane ru-test">
+              <div class="pane-head">
+                <span>Test</span>
+                <select id="ruSample" class="grow" aria-label="Recorded request to test the rules on"></select>
+                <div class="segmented" id="ruSide"><button data-v="request" class="on">Request</button><button data-v="response">Response</button></div>
+              </div>
+              <div id="ruHits" class="ru-hits hidden"></div>
+              <pre id="ruDiff" class="code view"></pre>
             </div>
           </div>
         </div>
@@ -269,6 +464,11 @@
     </main>
   </div>
 
+  <dialog id="ask" class="ask">
+    <h3 id="askTitle"></h3>
+    <div id="askText"></div>
+    <div class="row"><div class="toolbar-spacer"></div><button id="askNo">Cancel</button><button id="askYes" class="primary"></button></div>
+  </dialog>
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
   <script src="tools.js"></script>
@@ -279,5 +479,10 @@
   <script src="tokens.js"></script>
   <script src="checks.js"></script>
   <script src="active.js"></script>
+  <script src="search.js"></script>
+  <script src="sites.js"></script>
+  <script src="rules.js"></script>
+  <script src="ws.js"></script>
+  <script src="project.js"></script>
 </body>
 </html>
