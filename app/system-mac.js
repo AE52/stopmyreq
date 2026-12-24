@@ -1,7 +1,7 @@
 // macOS integration: system proxy, which process a connection comes from, pausing the browser's network process.
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { IDS, browserForApp, outerApp, isSafari, isFirefoxNetwork, isWebKitNetwork, webKitServices } = require('./browsers');
+const { IDS, canReconnect, browserForApp, outerApp, isSafari, isFirefoxNetwork, isWebKitNetwork, webKitServices } = require('./browsers');
 
 const run = (cmd, args) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: 10000 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout), stderr: String(stderr) }));
@@ -183,4 +183,39 @@ async function freezeBrowsers(freeze, ids = IDS, { exec = run, kill = (pid, sig)
   return pids.length;
 }
 
-module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers };
+// ---------- reconnecting ----------
+
+const LOOPBACK = /^(127\.|\[::1\]|\[::ffff:127\.)/;
+
+// Open TCP connections of these processes that leave this Mac: [{ pid, key }]. Those to the proxy are local.
+async function openConnections(pids, { exec = run } = {}) {
+  if (!pids.length) return [];
+  const { stdout } = await exec('lsof', ['-nP', '-a', '-p', pids.join(','), '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']);
+  const out = [];
+  let pid = null;
+  for (const line of stdout.split('\n')) {
+    if (line[0] === 'p') pid = Number(line.slice(1));
+    const remote = line[0] === 'n' && line.split('->')[1];
+    if (remote && !LOOPBACK.test(remote) && pids.includes(pid)) out.push({ pid, key: `${pid} ${line.slice(1)}` });
+  }
+  return out;
+}
+
+// Ends the network process of the given Chromium browsers. Each one is looked up again right before its signal,
+// and must still be that browser's network process and not be paused. allowed() can stop it up to the last moment.
+async function endNetwork(ids, { exec = run, kill = (pid, sig) => process.kill(pid, sig), allowed = () => true } = {}) {
+  const ended = [];
+  let paused = 0;
+  for (const { pid, browser } of await networkPids(ids.filter(canReconnect), { exec })) {
+    const { stdout } = await exec('ps', ['-o', 'stat=,command=', '-p', String(pid)]);
+    const [, stat, cmd] = stdout.match(/^\s*(\S+)\s+(.*?)\s*$/) || [];
+    if (!cmd || !/ --type=utility /.test(cmd) || !/ --utility-sub-type=network\.mojom\.NetworkService( |$)/.test(cmd)) continue;
+    if (browserForApp(outerApp(cmd)) !== browser) continue;
+    if (stat.includes('T')) { paused++; continue; }
+    if (!allowed()) break;
+    try { kill(pid, 'SIGTERM'); ended.push({ pid, browser }); } catch { /* process is gone */ }
+  }
+  return { ended, paused };
+}
+
+module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers, openConnections, endNetwork };

@@ -205,3 +205,9 @@ td.risk { color: var(--yellow); }
 .more p, .more ol { margin: 8px 0 0; color: var(--text-2); line-height: 1.5; }
 .more ol { padding-left: 20px; }
 .more li { margin-bottom: 4px; }
+
+/* reconnect */
+.rc-row { display: flex; align-items: flex-start; gap: 12px; }
+.rc-row button { flex: none; }
+.rc-row span { font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.banner button + button { margin-left: 0; }

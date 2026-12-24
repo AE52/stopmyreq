@@ -87,7 +87,7 @@
       All browser traffic is blocked, and no tool here sends requests. Open requests were closed.
       <button id="btnRelease" class="ghost-light">Release</button>
     </div>
-    <div id="banner" class="banner hidden"><span id="bannerText"></span><button id="bannerAction" class="small"></button></div>
+    <div id="banner" class="banner hidden"><span id="bannerText"></span><button id="bannerAction" class="small"></button><button id="bannerHide" class="small hidden">Hide</button></div>
 
     <main>
       <!-- Intercept -->
@@ -411,6 +411,10 @@
             <p class="desc">Requests from the browsers you pick are stopped, intercepted and recorded.</p>
             <div id="sBrowsers" class="browser-grid"></div>
             <div id="sBrowserNotes" class="notes"></div>
+            <div class="rc-row">
+              <button id="btnReconnect" class="small">Reconnect browsers</button>
+              <span id="rcText"></span>
+            </div>
             <label class="opt"><input type="checkbox" id="sChromeOnly"><span class="track"></span>
               <span><b>Only these browsers</b><small>Turn off to also stop and record other apps that use the system proxy.</small></span></label>
           </div>
@@ -496,5 +500,6 @@
   <script src="rules.js"></script>
   <script src="ws.js"></script>
   <script src="project.js"></script>
+  <script src="reconnect.js"></script>
 </body>
 </html>

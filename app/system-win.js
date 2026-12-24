@@ -2,7 +2,7 @@
 // pausing the browser's network process.
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { BROWSERS, IDS, browserForExe } = require('./browsers');
+const { BROWSERS, IDS, canReconnect, browserForExe } = require('./browsers');
 
 const run = (cmd, args, timeout = 15000) => new Promise((resolve) => {
   execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
@@ -160,4 +160,49 @@ $procs.Count`);
   return Number(stdout.trim()) || 0;
 }
 
-module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers, findScript };
+// ---------- reconnecting ----------
+
+const LOOPBACK = /^(127\.|\[::1\]|\[::ffff:127\.)/;
+
+// TCP connections of these processes that leave this PC, from "netstat -ano": [{ pid, key }]. Those to the proxy are local.
+function parseConnections(text, pids) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    // Listening sockets have remote port 0. The state is localized, see flush.
+    const m = line.trim().match(/^TCP\s+(\S+)\s+(\S+):(\d+)\s+\S+\s+(\d+)$/i);
+    if (m && m[3] !== '0' && pids.includes(Number(m[4])) && !LOOPBACK.test(m[2])) out.push({ pid: Number(m[4]), key: `${m[4]} ${m[1]}->${m[2]}:${m[3]}` });
+  }
+  return out;
+}
+
+async function openConnections(pids, { exec = run } = {}) {
+  if (!pids.length) return [];
+  const parts = await Promise.all(['tcp', 'tcpv6'].map((p) => exec('netstat', ['-ano', '-p', p])));
+  return parseConnections(parts.map((r) => r.stdout).join('\n'), pids);
+}
+
+// Ends one process if it still is a network process of that browser and not suspended. Prints "ended" or "paused".
+// The open handle keeps Windows from giving the id to another process between the check and the end.
+function endScript(pid, browser) {
+  const names = BROWSERS.filter((b) => b.id === browser && canReconnect(b.id)).flatMap((b) => b.win.map((n) => q(`${n}.exe`)));
+  return `$p = [Diagnostics.Process]::GetProcessById(${Number(pid)}); $null = $p.Handle
+$c = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"
+if ($c -and @(${names.join(', ')}) -contains $c.Name -and $c.CommandLine -like '* --type=utility *' -and $c.CommandLine -like '* --utility-sub-type=network.mojom.NetworkService*') {
+  if (@($p.Threads | Where-Object { $_.WaitReason -ne 'Suspended' }).Count) { $p.Kill(); 'ended' } else { 'paused' }
+}`;
+}
+
+// Ends the network process of the given Chromium browsers. allowed() is asked right before each one.
+async function endNetwork(ids, { find = networkPids, script = ps, allowed = () => true } = {}) {
+  const ended = [];
+  let paused = 0;
+  for (const { pid, browser } of await find(ids.filter(canReconnect))) {
+    if (!allowed()) break;
+    const said = (await script(endScript(pid, browser))).stdout.trim();
+    if (said === 'ended') ended.push({ pid, browser });
+    else if (said === 'paused') paused++;
+  }
+  return { ended, paused };
+}
+
+module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers, findScript, parseConnections, openConnections, endScript, endNetwork };

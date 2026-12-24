@@ -163,14 +163,19 @@ function renderStatus(s) {
 
   let msg = '';
   let action = null;
+  const hint = reconnectHint(s); // reconnect.js
   if (!s.systemProxy) {
     msg = 'System proxy is off, so browser traffic is not coming through StopMyReq.';
     action = ['Turn on', () => set({ systemProxy: true })];
+  } else if (hint) {
+    msg = hint;
+    action = ['Reconnect', reconnectBrowsers];
   } else if (S.mitm && !s.caTrusted) {
     msg = 'HTTPS content is hidden because the certificate is not trusted yet. The kill switch still works.';
     action = ['Trust certificate', trustCA];
   }
   $('banner').classList.toggle('hidden', !msg);
+  $('bannerHide').classList.toggle('hidden', msg !== hint || !msg);
   $('bannerText').textContent = msg;
   if (action) { $('bannerAction').textContent = action[0]; $('bannerAction').onclick = action[1]; }
 
@@ -514,6 +519,7 @@ function renderBrowserNotes() {
         + ($('sChromeOnly').checked ? 'Its requests are not stopped or recorded either. To block Safari anyway, turn off "Only these browsers".' : 'Its requests are still blocked at the proxy.'), 'warn']);
     } else notes.push(["Safari's network process has the same name as the ones of other apps. Only Safari's own is paused."]);
   }
+  renderReconnect();
   $('sBrowserNotes').replaceChildren(...notes.map(([text, cls]) => el('p', cls || '', text)));
 }
 
