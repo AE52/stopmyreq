@@ -22,9 +22,9 @@ const CHROME = [
 ];
 const FIREFOX = [
   [200, 'S', `${FF}/firefox`],
-  [201, 'S', `${FF}/plugin-container.app/Contents/MacOS/plugin-container`, '-parentBuildID 20260101 -prefsHandle 0:1 -appDir /Applications/Firefox.app/Contents/Resources/browser {abc} 200 gecko-crash-server-pipe.200 socket'],
-  [202, 'S', `${FF}/plugin-container.app/Contents/MacOS/plugin-container`, '-childID 1 -isForBrowser -prefsHandle 0:1 {def} 200 gecko-crash-server-pipe.200 tab'],
-  [203, 'S', `${FF}/gpu-helper.app/Contents/MacOS/Firefox GPU Helper`, '{ghi} 200 gecko-crash-server-pipe.200 gpu'],
+  [201, 'S', `${FF}/plugin-container.app/Contents/MacOS/plugin-container`, '-contentproc -parentBuildID 20260101 -prefsHandle 0:1 -profile /tmp/p org.mozilla.machname.1839665610 5 socket'],
+  [202, 'S', `${FF}/plugin-container.app/Contents/MacOS/plugin-container`, '-contentproc -isForBrowser -prefsHandle 0:1 -profile /tmp/p org.mozilla.machname.840039203 1 tab'],
+  [203, 'S', `${FF}/gpu-helper.app/Contents/MacOS/Firefox GPU Helper`, '-contentproc org.mozilla.machname.1964230474 2 gpu'],
   // Name the program, but are something else
   [210, 'S', '/usr/bin/tail', `-f ${FF}/firefox`],
   [211, 'S', '/bin/sh', `-c ${FF}/firefox socket`],

@@ -510,8 +510,8 @@ function renderBrowserNotes() {
   ffShown = picked.includes('firefox');
   if (picked.includes('safari')) {
     if (browserList.find((b) => b.id === 'safari')?.unsure) {
-      notes.push(["Safari is running, but StopMyReq can't tell which network process belongs to it. It pauses none of them, because other apps have one with the same name, "
-        + 'and lets the requests through. To block Safari anyway, turn off "Only these browsers".', 'warn']);
+      notes.push(["Safari is running, but StopMyReq can't tell which network process belongs to it. It pauses none of them, because other apps have one with the same name. "
+        + ($('sChromeOnly').checked ? 'Its requests are not stopped or recorded either. To block Safari anyway, turn off "Only these browsers".' : 'Its requests are still blocked at the proxy.'), 'warn']);
     } else notes.push(["Safari's network process has the same name as the ones of other apps. Only Safari's own is paused."]);
   }
   $('sBrowserNotes').replaceChildren(...notes.map(([text, cls]) => el('p', cls || '', text)));
