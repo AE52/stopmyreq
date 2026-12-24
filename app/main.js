@@ -35,6 +35,7 @@ const DEFAULTS = {
   mcp: false,          // MCP server for AI tools (Claude Code etc.)
   mcpPort: 8898,
   mcpWrite: true,      // let the AI change things, not only read
+  passiveChecks: true, // look for common problems in recorded responses
 };
 const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
@@ -197,6 +198,17 @@ function createWindow() {
   });
 }
 
+// Save dialog for the tool screens. Returns the path, or null if cancelled.
+async function saveFile({ title, name, ext, text }) {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title, defaultPath: `${name}-${stamp}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, text, { mode: 0o600 });
+  return filePath;
+}
+
 // ---------- IPC ----------
 
 async function handle(msg) {
@@ -291,7 +303,7 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
-  tools = new Tools({ dir, proxy });
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile });
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
     proxy, status, version: app.getVersion(),

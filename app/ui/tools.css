@@ -55,3 +55,28 @@ select:focus { border-color: var(--accent); outline: none; }
 .ctx { position: fixed; z-index: 20; min-width: 180px; padding: 4px; background: #2a2d33; border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); display: flex; flex-direction: column; }
 .ctx button { justify-content: space-between; border: none; background: transparent; height: 28px; padding: 0 10px; font-weight: 400; }
 .ctx button:hover { background: var(--accent-bg); }
+
+/* ---------- checks ---------- */
+
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.filter { width: 200px; }
+.flist { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 6px; }
+.fhost { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 10px; padding: 9px 8px 7px; background: var(--panel); font-size: 12px; }
+.fhost b { font-size: 13px; }
+.fhost .muted { margin-left: auto; white-space: nowrap; }
+.frow { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 6px; cursor: default; }
+.frow:hover { background: var(--panel-2); }
+.frow.sel { background: var(--accent-bg); }
+.frow .fcount { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
+.frow .chip { height: 18px; font-size: 11px; }
+.sev { flex: none; width: 58px; text-align: center; padding: 2px 0; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; background: var(--panel-2); color: var(--text-2); }
+.sev.high { background: var(--red-bg); color: #ff8b8b; }
+.sev.medium { background: rgba(245, 184, 61, .15); color: var(--yellow); }
+.sev.low { background: rgba(90, 169, 255, .14); color: var(--blue); }
+.fdetail { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; user-select: text; }
+.fdetail h3 { margin: 10px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.fdetail h4 { margin: 16px 0 6px; font-size: 12px; color: var(--text-2); }
+.fdetail p { margin: 0; line-height: 1.5; }
+.fd-head { display: flex; align-items: center; gap: 10px; }
+.fd-url { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.fd-url code { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.6; color: var(--text-2); }
