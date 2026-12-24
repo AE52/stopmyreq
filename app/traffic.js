@@ -1,6 +1,8 @@
 // Commands of the traffic features (scope, site map, ...) for the UI. main.js passes unknown commands on to these.
 const { Scope, cleanRules, ruleError, ruleFromUrl, sameRule } = require('./scope');
 const { buildSiteMap } = require('./sitemap');
+const R = require('./raw');
+const rules = require('./rules');
 
 // app: { proxy, settings(), setSettings(patch) }
 function trafficCommands({ proxy, settings, setSettings }) {
@@ -27,6 +29,38 @@ function trafficCommands({ proxy, settings, setSettings }) {
       if (old.some((r) => r.enabled && sameRule(r, rule))) return false;
       await setSettings({ scopeRules: [...old.filter((r) => !sameRule(r, rule)), rule] });
       return true;
+    },
+
+    replaceSet: ({ rules: list }) => {
+      const clean = rules.cleanRules(list);
+      const bad = clean.map(rules.ruleError).find(Boolean);
+      if (bad) throw new Error(bad);
+      return setSettings({ replaceRules: clean });
+    },
+    // Try rules that are being edited on a recorded request, without sending anything
+    replaceTest: ({ rules: list, id }) => {
+      const errors = rules.cleanRules(list).map(rules.ruleError);
+      const e = proxy.history.get(id);
+      if (!e) return { errors, sample: null };
+      const replacer = new rules.Replacer(list);
+      const o = e.origReq || { method: e.method, url: e.url, headers: e.reqHeaders, body: e.reqBody, truncated: e.reqTruncated };
+      const p = e.origRes || { status: e.status, statusText: e.statusText, headers: e.resHeaders, body: e.resBody, truncated: e.resTruncated };
+      const scoped = proxy.scope.matches(o.url);
+      const req = replacer.request(o, scoped);
+      const answered = p.status != null && e.kind === 'http';
+      const canBody = answered && replacer.wantsResponseBody(scoped, { method: o.method, ...p });
+      const res = answered ? replacer.response(canBody ? p : { ...p, body: null }, scoped) : null;
+      if (res && !canBody) res.body = p.body;
+      const showReq = (m) => R.buildRawRequest({ ...m, body: R.bodyForDisplay(m.body, m.headers, o.truncated) });
+      const showRes = (m) => R.buildRawResponse({ ...m, body: R.bodyForDisplay(m.body, m.headers, p.truncated) });
+      return {
+        errors,
+        sample: {
+          id, method: o.method, url: o.url, inScope: scoped, hits: [...(req?.hits || []), ...(res?.hits || [])],
+          request: { before: showReq(o), after: req ? showReq({ ...o, ...req }) : null },
+          response: answered ? { before: showRes(p), after: res ? showRes(res) : null } : null,
+        },
+      };
     },
   };
 }

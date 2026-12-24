@@ -10,6 +10,7 @@ const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
 const { migrateScope, cleanRules } = require('./scope');
+const { cleanRules: cleanReplaceRules } = require('./rules');
 const { trafficCommands } = require('./traffic');
 
 const isMac = process.platform === 'darwin';
@@ -33,6 +34,7 @@ const DEFAULTS = {
   scopeRules: [],      // target scope, see scope.js
   interceptInScope: false,
   captureInScope: false,
+  replaceRules: [],    // match and replace, see rules.js
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
@@ -57,6 +59,7 @@ function loadSettings() {
   catch { s = { ...DEFAULTS }; }
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
   s.scopeRules = cleanRules(s.scopeRules);
+  s.replaceRules = cleanReplaceRules(s.replaceRules);
   return s;
 }
 

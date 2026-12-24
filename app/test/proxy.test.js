@@ -292,7 +292,7 @@ test('large bodies are stored truncated', async () => {
   assert.equal(e.size, 3 * 1024 * 1024);
   assert.ok(e.reqTruncated && e.resTruncated);
   assert.equal(e.reqBody.length, 2 * 1024 * 1024);
-  assert.equal(proxy.histBytes, [...proxy.history.values()].reduce((n, x) => n + (x.reqBody?.length || 0) + (x.resBody?.length || 0), 0));
+  assert.equal(proxy.histBytes, [...proxy.history.values()].reduce((n, x) => n + [x.reqBody, x.resBody, x.origReq?.body === x.reqBody ? null : x.origReq?.body, x.origRes?.body].reduce((m, b) => m + (b?.length || 0), 0), 0));
 });
 
 test('history limit drops the oldest entries', async () => {
@@ -333,4 +333,60 @@ test('intercept and recording can be limited to scope', async () => {
     settings.scopeRules = [];
     assert.equal(proxy.histSummary([...proxy.history.values()].pop()).inScope, false);
   } finally { proxy.off('queue-add', onAdd); Object.assign(settings, { scopeRules: [], captureInScope: false, interceptInScope: false, intercept: false }); }
+});
+
+test('match and replace changes traffic and keeps the original', async () => {
+  const rule = (where, find, replace) => ({ enabled: true, where, find, replace, inScope: true });
+  settings.scopeRules = [{ host: '127.0.0.1' }];
+  settings.replaceRules = [rule('req-url', '/from', '/to'), rule('req-header', '', 'X-Rule: on'), rule('req-body', 'cat', 'horse'),
+    rule('res-status', '200', '201'), rule('res-header', 'text/plain', 'text/html'), rule('res-body', 'hello', 'goodbye')];
+  try {
+    const r = await viaProxy('/from', { method: 'POST', body: `cat${' '.repeat(100 * 1024)}` });
+    assert.equal(r.status, 201);
+    assert.equal(r.body, 'goodbye /to');
+    const s = seen.find((x) => x.url === '/to');
+    assert.equal(s.headers['x-rule'], 'on');
+    assert.ok(s.body.startsWith('horse  '));
+    await tick();
+    const e = [...proxy.history.values()].pop();
+    const d = proxy.detail(e.id);
+    assert.match(d.request, /^POST \/to [^]*X-Rule: on[^]*horse/);
+    assert.match(d.originalRequest, /^POST \/from [^]*cat/);
+    assert.match(d.response, /^HTTP\/1.1 201 Created[^]*text\/html[^]*goodbye/);
+    assert.match(d.originalResponse, /^HTTP\/1.1 200 OK[^]*text\/plain[^]*hello/);
+    assert.equal(d.changes.length, 6);
+    assert.ok(proxy.histSummary(e).edited);
+
+    settings.scopeRules = [];
+    assert.equal((await viaProxy('/from')).body, 'hello /from');
+  } finally { settings.replaceRules = settings.scopeRules = []; }
+});
+
+test('bodies too big for a replace rule still pass in full', async () => {
+  settings.replaceRules = [{ where: 'res-body', find: 'a', replace: 'b' }, { where: 'req-body', find: 'a', replace: 'b' }];
+  const size = 25 * 1024 * 1024;
+  try {
+    await withServer((req, res) => { let n = 0; req.on('data', (c) => { n += c.length; }); req.on('end', () => { res.setHeader('x-got', n); res.end(Buffer.alloc(size, 97)); }); }, async (port) => {
+      const r = await new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: proxy.port, method: 'POST', path: `http://127.0.0.1:${port}/`, headers: { host: 'x', 'content-length': size } }, (res) => {
+          let n = 0; let first;
+          res.on('data', (c) => { first ??= c[0]; n += c.length; });
+          res.on('end', () => resolve({ got: res.headers['x-got'], n, first }));
+        });
+        req.on('error', reject);
+        req.end(Buffer.alloc(size, 97));
+      });
+      assert.deepEqual(r, { got: String(size), n: size, first: 97 });
+    });
+  } finally { settings.replaceRules = []; }
+});
+
+test('an event stream is not held back by a body rule', async () => {
+  settings.replaceRules = [{ where: 'res-body', find: 'a', replace: 'b' }];
+  try {
+    await withServer((req, res) => { res.setHeader('content-type', 'text/event-stream'); res.write('data: a\n\n'); }, async (port) => {
+      const reply = await rawVia(port, `GET http://127.0.0.1:${port}/ HTTP/1.1\r\nHost: x\r\n\r\n`, (buf, s) => { if (buf.includes('data: a')) s.destroy(); });
+      assert.match(reply, /data: a/);
+    });
+  } finally { settings.replaceRules = []; }
 });

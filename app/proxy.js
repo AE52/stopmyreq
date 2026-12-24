@@ -7,6 +7,7 @@ const { EventEmitter } = require('events');
 const R = require('./raw');
 const X = require('./export');
 const { Scope } = require('./scope');
+const { Replacer, MAX_REPLACE_BODY } = require('./rules');
 const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
@@ -45,7 +46,8 @@ function storedReqBody(body) {
 const connectHost = (hostname) => hostname.replace(/^\[(.*)\]$/, '$1');
 const serverName = (hostname) => (net.isIP(connectHost(hostname)) ? '' : hostname);
 
-const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0);
+const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0)
+  + (e.origReq && e.origReq.body !== e.reqBody ? e.origReq.body?.length || 0 : 0) + (e.origRes?.body?.length || 0);
 
 function flatPairs(pairs) {
   const out = [];
@@ -63,15 +65,38 @@ function collect(stream) {
   });
 }
 
-// Keeps the first 2 MB of a passing stream for history
+// Reads a whole body, but gives up after max bytes: { body } or { head } with the chunks so far, the stream is paused then
+function readUpTo(stream, max) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const done = (fn, v) => {
+      stream.off('data', onData).off('end', onEnd).off('error', reject).off('close', onClose);
+      fn(v);
+    };
+    const onData = (c) => {
+      chunks.push(c);
+      size += c.length;
+      if (size > max) { stream.pause(); done(resolve, { head: chunks }); }
+    };
+    const onEnd = () => done(resolve, { body: Buffer.concat(chunks) });
+    const onClose = () => reject(new Error('Connection closed'));
+    stream.on('data', onData).on('end', onEnd).on('error', reject).on('close', onClose);
+  });
+}
+
+// Keeps the first 2 MB of a passing stream for history. head: chunks that were read before.
 class Tee {
-  constructor(stream) {
+  constructor(stream, head = []) {
     this.chunks = [];
     this.size = 0;
-    stream.on('data', (c) => {
-      if (this.size < MAX_STORE) this.chunks.push(c);
-      this.size += c.length;
-    });
+    for (const c of head) this.add(c);
+    stream.on('data', (c) => this.add(c));
+  }
+
+  add(c) {
+    if (this.size < MAX_STORE) this.chunks.push(c);
+    this.size += c.length;
   }
 
   get body() { return keep(Buffer.concat(this.chunks)); }
@@ -149,6 +174,15 @@ class InterceptProxy extends EventEmitter {
       this.scopeCache = new Scope(this.scopeFrom);
     }
     return this.scopeCache;
+  }
+
+  // Compiled match and replace rules
+  get replacer() {
+    if (!this.replacerCache || this.replacerFrom !== this.S.replaceRules) {
+      this.replacerFrom = this.S.replaceRules;
+      this.replacerCache = new Replacer(this.replacerFrom);
+    }
+    return this.replacerCache;
   }
 
   records(url) { return !!this.S.capture && (!this.S.captureInScope || this.scope.matches(url)); }
@@ -275,28 +309,39 @@ class InterceptProxy extends EventEmitter {
     const intercepted = target && this.S.intercept && this.intercepts(url);
     // Big and open-ended uploads are streamed (body stays null) unless something here needs all of it
     const length = req.headers['content-length'];
+    const scoped = this.scope.matches(url);
     let body = null;
-    if (length == null && !req.headers['transfer-encoding']) body = Buffer.alloc(0);
-    else if (intercepted || Number(length) <= SMALL_BODY) {
-      try { body = await collect(req); } catch { return; }
-    }
+    let head = [];
+    try {
+      if (length == null && !req.headers['transfer-encoding']) body = Buffer.alloc(0);
+      else if (intercepted || Number(length) <= SMALL_BODY) body = await collect(req);
+      else if (target && this.replacer.wantsRequestBody(scoped)) ({ body = null, head = [] } = await readUpTo(req, MAX_REPLACE_BODY));
+    } catch { return; }
     let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
     let method = req.method;
     let reqUrl = url;
     const entry = target && this.records(url)
       ? this.addHistory({ method, url, proc, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) }) : null;
 
+    const ruled = target && this.replacer.request({ url, headers, body }, scoped);
+    if (ruled) {
+      this.keepOriginal(entry, 'origReq', { method, url, headers, body }, ruled.hits);
+      ({ url: reqUrl, headers, body } = ruled);
+      if (entry) this.patchHistory(entry, { url: reqUrl, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) });
+    }
+
     // Intercept (request stage)
     if (intercepted) {
-      const raw = R.buildRawRequest({ method, url, headers, body: R.bodyForDisplay(body, headers) });
-      const d = await this.enqueue({ stage: 'request', method, url, raw, proc, entry });
+      const raw = R.buildRawRequest({ method, url: reqUrl, headers, body: R.bodyForDisplay(body, headers) });
+      const d = await this.enqueue({ stage: 'request', method, url: reqUrl, raw, proc, entry });
       if (d.action === 'drop') {
         if (entry) this.patchHistory(entry, { error: 'Dropped', done: true });
         return req.socket.destroy();
       }
       if (d.raw != null && d.raw !== raw) {
         try {
-          const p = R.parseRawRequest(d.raw, new URL(url).protocol);
+          const p = R.parseRawRequest(d.raw, new URL(reqUrl).protocol);
+          this.keepOriginal(entry, 'origReq', { method, url: reqUrl, headers, body });
           method = p.method; reqUrl = p.url; headers = p.headers;
           body = p.body === R.BINARY_PLACEHOLDER ? body : Buffer.from(p.body, 'utf8');
           if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, ...storedReqBody(body), edited: true });
@@ -309,12 +354,12 @@ class InterceptProxy extends EventEmitter {
       if (this.S.kill) return req.socket.destroy();
     }
 
-    this.forward({ method, url: reqUrl, headers, body, req, target, entry, res, intercepted });
+    this.forward({ method, url: reqUrl, headers, body, head, req, target, entry, res, intercepted, scoped });
   }
 
-  // body: Buffer, or null to stream it from req
+  // body: Buffer, or null to stream it from req (after the chunks in head)
   forward(ctx) {
-    const { method, url, headers, body, req, target, entry, res, intercepted } = ctx;
+    const { method, url, headers, body, head, req, target, entry, res } = ctx;
     let u;
     try { u = new URL(url); } catch (e) {
       res.writeHead(400); return res.end(e.message);
@@ -359,70 +404,97 @@ class InterceptProxy extends EventEmitter {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`StopMyReq: ${e.message}`); }
       else res.destroy();
     });
-    up.on('response', async (ur) => {
+    up.on('response', (ur) => {
       this.upstreams.delete(up);
       answered = true;
-      const resHeaders = R.pairsFromRaw(ur.rawHeaders);
-      if (entry) this.patchHistory(entry, { status: ur.statusCode, statusText: ur.statusMessage, resHeaders, ms: Date.now() - t0 });
-
-      // Intercept (response stage): buffer the whole body
-      if (intercepted && this.S.intercept && this.S.interceptResponses && !this.S.kill) {
-        let rbody;
-        try { rbody = await collect(ur); } catch (e) { return res.destroy(); }
-        const raw = R.buildRawResponse({ status: ur.statusCode, statusText: ur.statusMessage,
-          headers: resHeaders.filter(([k]) => !HOP.has(k.toLowerCase())), body: R.bodyForDisplay(rbody, resHeaders) });
-        const d = await this.enqueue({ stage: 'response', method, url, raw, status: ur.statusCode, entry });
-        if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Response dropped', done: true }); return res.destroy(); }
-        let status = ur.statusCode, statusText = ur.statusMessage, outHeaders = resHeaders, outBody = rbody;
-        if (d.raw != null && d.raw !== raw) {
-          try {
-            const p = R.parseRawResponse(d.raw);
-            status = p.status; statusText = p.statusText;
-            const enc = resHeaders.find(([k]) => k.toLowerCase() === 'content-encoding');
-            if (p.body === R.BINARY_PLACEHOLDER) {
-              outBody = rbody;
-              outHeaders = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding').concat(enc ? [enc] : []);
-            } else {
-              outBody = Buffer.from(p.body, 'utf8');
-              outHeaders = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
-            }
-          } catch (e) { res.writeHead(502); return res.end(`StopMyReq: could not parse the edited response: ${e.message}`); }
-          if (entry) this.patchHistory(entry, { status, statusText, resHeaders: outHeaders, edited: true });
-        }
-        if (entry) this.patchHistory(entry, { resBody: keep(outBody), resTruncated: outBody.length > MAX_STORE, size: outBody.length, done: true });
-        const h = outHeaders.filter(([k]) => !HOP.has(k.toLowerCase()) && k.toLowerCase() !== 'content-length');
-        // Answers without a body keep the length the server gave
-        const noBody = method === 'HEAD' || status === 204 || status === 304;
-        const length = noBody ? outHeaders.find(([k]) => k.toLowerCase() === 'content-length')?.[1] : String(outBody.length);
-        if (length != null) h.push(['Content-Length', length]);
-        try { res.writeHead(status, statusText, flatPairs(h)); } catch (e) {
-          if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}` });
-          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-          return res.end(`StopMyReq: could not send the edited response: ${e.message}`);
-        }
-        return res.end(noBody ? undefined : outBody);
-      }
-
-      // Stream it through, keep the first 2 MB for history
-      const h = resHeaders.filter(([k]) => !HOP.has(k.toLowerCase()));
-      try { res.writeHead(ur.statusCode, ur.statusMessage, flatPairs(h)); } catch { return res.destroy(); }
-      const tee = entry && new Tee(ur);
-      ur.pipe(res);
-      ur.on('end', () => {
-        if (entry) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size, done: true });
-      });
-      ur.on('error', (e) => { if (entry && !entry.done) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
-      res.on('close', () => { // keep what came through before the browser closed it
-        if (entry && !ur.complete) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size });
+      this.onResponse(ctx, ur, Date.now() - t0).catch((e) => {
+        if (entry) this.patchHistory(entry, { error: e.message, done: true });
+        res.destroy();
       });
     });
     if (body) return up.end(body);
-    const tee = entry && new Tee(req);
+    const tee = entry && new Tee(req, head);
+    for (const c of head) up.write(c);
     req.pipe(up);
     up.on('close', () => { req.unpipe(up); req.resume(); }); // read the rest so the client gets the answer
     req.on('close', () => {
       if (entry) this.patchHistory(entry, { reqBody: tee.body, reqTruncated: tee.truncated });
       if (!req.complete) up.destroy();
+    });
+  }
+
+  async onResponse({ method, url, target, entry, res, intercepted, scoped }, ur, ms) {
+    let status = ur.statusCode;
+    let statusText = ur.statusMessage;
+    let headers = R.pairsFromRaw(ur.rawHeaders);
+    if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers, ms });
+
+    const hold = intercepted && this.S.intercept && this.S.interceptResponses && !this.S.kill;
+    const rules = target ? this.replacer : null;
+    let body = null; // null: streamed
+    let head = [];
+    if (hold || rules?.wantsResponseBody(scoped, { method, status, headers })) {
+      ({ body = null, head = [] } = await readUpTo(ur, hold ? Infinity : MAX_REPLACE_BODY));
+    }
+    let resized = hold;
+
+    const ruled = rules?.response({ status, statusText, headers, body }, scoped);
+    if (ruled) {
+      this.keepOriginal(entry, 'origRes', { status, statusText, headers, body }, ruled.hits);
+      resized ||= ruled.body !== body;
+      ({ status, statusText, headers, body } = ruled);
+      if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers });
+    }
+
+    if (hold) {
+      const raw = R.buildRawResponse({ status, statusText, headers: headers.filter(([k]) => !HOP.has(k.toLowerCase())), body: R.bodyForDisplay(body, headers) });
+      const d = await this.enqueue({ stage: 'response', method, url, raw, status, entry });
+      if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Response dropped', done: true }); return res.destroy(); }
+      if (d.raw != null && d.raw !== raw) {
+        let p;
+        try { p = R.parseRawResponse(d.raw); } catch (e) {
+          if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}`, done: true });
+          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+          return res.end(`StopMyReq: could not parse the edited response: ${e.message}`);
+        }
+        this.keepOriginal(entry, 'origRes', { status, statusText, headers, body });
+        const enc = headers.find(([k]) => k.toLowerCase() === 'content-encoding');
+        ({ status, statusText } = p);
+        headers = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
+        if (p.body !== R.BINARY_PLACEHOLDER) body = Buffer.from(p.body, 'utf8');
+        else if (enc) headers.push(enc);
+        if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers, edited: true });
+      }
+    }
+
+    // Answers without a body keep the length the server gave
+    const noBody = method === 'HEAD' || status === 204 || status === 304;
+    let h = headers.filter(([k]) => !HOP.has(k.toLowerCase()));
+    if (body && resized && !noBody) {
+      h = h.filter(([k]) => k.toLowerCase() !== 'content-length');
+      h.push(['Content-Length', String(body.length)]);
+    }
+    try { res.writeHead(status, statusText, flatPairs(h)); } catch (e) {
+      if (entry) this.patchHistory(entry, { error: `Could not send the response: ${e.message}`, done: true });
+      ur.destroy();
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(`StopMyReq: could not send the edited response: ${e.message}`);
+    }
+    if (body) {
+      if (entry) this.patchHistory(entry, { resBody: keep(body), resTruncated: body.length > MAX_STORE, size: body.length, done: true });
+      return res.end(noBody ? undefined : body);
+    }
+
+    // Stream it through, keep the first 2 MB for history
+    const tee = entry && new Tee(ur, head);
+    for (const c of head) res.write(c);
+    ur.pipe(res);
+    ur.on('end', () => {
+      if (entry) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size, done: true });
+    });
+    ur.on('error', (e) => { if (entry && !entry.done) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
+    res.on('close', () => { // keep what came through before the browser closed it
+      if (entry && !ur.complete) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size });
     });
   }
 
@@ -485,6 +557,15 @@ class InterceptProxy extends EventEmitter {
     this.markDirty(e.id);
   }
 
+  // Remember what a request (origReq) or response (origRes) looked like before the first change
+  keepOriginal(entry, key, msg, hits = []) {
+    if (!entry) return;
+    const changed = hits.some((h) => h.count) || !hits.length;
+    const patch = { changes: [...(entry.changes || []), ...hits] };
+    if (changed && !entry[key]) patch[key] = { ...msg, body: msg.body && keep(msg.body), truncated: msg.body?.length > MAX_STORE };
+    this.patchHistory(entry, patch);
+  }
+
   // Drop the oldest entries past the count limit or the memory budget
   trimHistory() {
     const limit = this.S.historyLimit || 5000;
@@ -518,7 +599,7 @@ class InterceptProxy extends EventEmitter {
     try { const u = new URL(e.url); host = u.host; path = u.pathname + u.search; } catch {}
     const mime = (e.resHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '').split(';')[0];
     return { id: e.id, ts: e.ts, kind: e.kind, method: e.method, url: e.url, host, path, status: e.status,
-      mime, size: e.size, error: e.error, done: e.done, edited: !!e.edited, process: e.process, ms: e.ms, inScope: this.scope.matches(e.url) };
+      mime, size: e.size, error: e.error, done: e.done, edited: !!(e.edited || e.origReq || e.origRes), process: e.process, ms: e.ms, inScope: this.scope.matches(e.url) };
   }
 
   detail(id) {
@@ -533,7 +614,15 @@ class InterceptProxy extends EventEmitter {
     } else if (e.error) response = `[error] ${e.error}`;
     else if (e.kind !== 'http') response = `[${e.kind}] ${e.status ? `${e.status} ${e.statusText}` : 'connecting'}`;
     else response = '[waiting for response]';
-    return { request, response, url: e.url, kind: e.kind };
+    const o = e.origReq;
+    const p = e.origRes;
+    return {
+      request, response, url: e.url, kind: e.kind,
+      originalRequest: o ? R.buildRawRequest({ ...o, body: R.bodyForDisplay(o.body, o.headers, o.truncated) }) : null,
+      originalResponse: p ? R.buildRawResponse({ ...p, body: R.bodyForDisplay(p.body, p.headers, p.truncated) }) : null,
+      editedByHand: !!e.edited,
+      changes: e.changes || [],
+    };
   }
 
   curl(id) {

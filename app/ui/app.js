@@ -17,6 +17,7 @@ let hStatusFilter = '';
 // Feature files add functions here
 const onStatus = []; // called with every status
 const onTab = [];    // called with the name of the opened tab
+const onDetail = []; // called with the details of the selected request
 
 // ---------- helpers ----------
 
@@ -397,6 +398,7 @@ async function loadDetail(id) {
     setView('hReq', d.request);
     setView('hRes', d.response);
     $('hReq').dataset.url = d.url;
+    for (const fn of onDetail) fn(d);
   } catch (e) { setView('hRes', `[${e.message}]`); }
 }
 
@@ -664,7 +666,7 @@ for (const split of document.querySelectorAll('.split')) {
 
 // ---------- keyboard ----------
 
-const TABS = ['intercept', 'history', 'repeater', 'settings', 'sites'];
+const TABS = ['intercept', 'history', 'repeater', 'settings', 'sites', 'rules'];
 
 document.addEventListener('keydown', (e) => {
   const tab = activeTab();

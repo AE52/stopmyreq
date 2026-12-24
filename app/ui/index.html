@@ -28,6 +28,10 @@
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><rect x="14" y="17" width="7" height="5" rx="1"/><path d="M6 8v11.5h8M6 12.5h8"/></svg>
         <span>Sites</span>
       </button>
+      <button data-tab="rules">
+        <svg viewBox="0 0 24 24"><path d="M4 7h11M12 3l4 4-4 4M20 17H9M12 13l-4 4 4 4"/></svg>
+        <span>Rules</span><span id="ruCount" class="badge"></span>
+      </button>
       <button data-tab="repeater">
         <svg viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
         <span>Repeater</span>
@@ -149,12 +153,12 @@
           <div class="gutter"></div>
           <div class="split h inner" data-split="history-detail">
             <div class="pane">
-              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
+              <div class="pane-head"><span>Request</span><div class="segmented mini hidden" id="hReqVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
+              <div class="pane-head"><span>Response</span><div class="segmented mini hidden" id="hResVer"><button data-v="now" class="on">Changed</button><button data-v="orig">Original</button></div><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
               <pre id="hRes" class="code view"></pre>
             </div>
           </div>
@@ -224,6 +228,63 @@
               <span><b>Intercept only requests in scope</b><small>Everything else passes through without stopping.</small></span></label>
             <label class="opt"><input type="checkbox" id="scCapture"><span class="track"></span>
               <span><b>Record only requests in scope</b><small>Other requests do not show up in History. The kill switch still stops them.</small></span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Rules: match and replace -->
+      <section id="rules" class="tab">
+        <div class="toolbar">
+          <button id="btnRuAdd" class="primary">Add rule</button>
+          <button id="btnRuCopy">Duplicate</button>
+          <button id="btnRuUp" title="Run this rule earlier">Move up</button>
+          <button id="btnRuDown" title="Run this rule later">Move down</button>
+          <button id="btnRuDel" class="danger-ghost">Delete</button>
+          <div class="toolbar-spacer"></div>
+          <span id="ruState" class="muted"></span>
+        </div>
+        <div class="split h" data-split="rules">
+          <div class="pane rules-pane">
+            <div id="ruList" class="ru-list"></div>
+            <div id="ruEmpty" class="empty">
+              <h4>No rules</h4>
+              <p>Rules change requests and responses by themselves while they pass through, from top to bottom.</p>
+              <button id="btnRuFirst" class="primary">Add rule</button>
+            </div>
+          </div>
+          <div class="gutter"></div>
+          <div class="stack">
+            <div id="ruForm" class="pane ru-form hidden">
+              <div class="ru-grid">
+                <label for="ruName">Name</label><input id="ruName" placeholder="Optional" spellcheck="false">
+                <label for="ruWhere">Change</label>
+                <div class="row wrap">
+                  <select id="ruWhere">
+                    <option value="req-url">Request URL</option>
+                    <option value="req-header">Request header</option>
+                    <option value="req-body">Request body</option>
+                    <option value="res-status">Response status</option>
+                    <option value="res-header">Response header</option>
+                    <option value="res-body">Response body</option>
+                  </select>
+                  <select id="ruMode" aria-label="How to search"><option value="text">Text</option><option value="regex">Regex</option></select>
+                  <label class="check"><input type="checkbox" id="ruCase"> Ignore case</label>
+                  <label class="check"><input type="checkbox" id="ruScope"> Only in scope</label>
+                </div>
+                <label for="ruFind">Find</label><input id="ruFind" class="mono" spellcheck="false">
+                <label for="ruReplace">Replace with</label><input id="ruReplace" class="mono" spellcheck="false">
+                <span></span><span id="ruHint" class="muted small-note"></span>
+              </div>
+            </div>
+            <div class="pane ru-test">
+              <div class="pane-head">
+                <span>Test</span>
+                <select id="ruSample" class="grow" aria-label="Recorded request to test the rules on"></select>
+                <div class="segmented" id="ruSide"><button data-v="request" class="on">Request</button><button data-v="response">Response</button></div>
+              </div>
+              <div id="ruHits" class="ru-hits hidden"></div>
+              <pre id="ruDiff" class="code view"></pre>
+            </div>
           </div>
         </div>
       </section>
@@ -347,5 +408,6 @@ Accept: */*
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
   <script src="sites.js"></script>
+  <script src="rules.js"></script>
 </body>
 </html>
