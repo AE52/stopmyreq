@@ -70,6 +70,16 @@
 
       <div class="topbar-spacer"></div>
       <span id="frozenInfo" class="chip danger hidden"></span>
+      <div class="menu-box">
+        <button id="btnProject" aria-haspopup="menu" aria-expanded="false"><span id="prName" class="ellipsis">Project</span><span class="menu-caret">▾</span></button>
+        <div id="prMenu" class="menu hidden" role="menu">
+          <button role="menuitem" id="prOpen">Open project… <kbd>⌘O</kbd></button>
+          <button role="menuitem" id="prSave">Save project <kbd>⌘S</kbd></button>
+          <button role="menuitem" id="prSaveAs">Save project as…</button>
+          <hr>
+          <button role="menuitem" id="prHar">Import HAR…</button>
+        </div>
+      </div>
     </header>
 
     <div id="killBar" class="killbar hidden">
@@ -456,11 +466,17 @@ Accept: */*
     </main>
   </div>
 
+  <dialog id="ask" class="ask">
+    <h3 id="askTitle"></h3>
+    <div id="askText"></div>
+    <div class="row"><div class="toolbar-spacer"></div><button id="askNo">Cancel</button><button id="askYes" class="primary"></button></div>
+  </dialog>
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
   <script src="search.js"></script>
   <script src="sites.js"></script>
   <script src="rules.js"></script>
   <script src="ws.js"></script>
+  <script src="project.js"></script>
 </body>
 </html>

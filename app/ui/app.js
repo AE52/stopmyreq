@@ -697,7 +697,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- platform wording ----------
 
 if (!IS_MAC) {
-  for (const k of document.querySelectorAll('.toolbar kbd')) k.textContent = k.textContent.replace('⌘', 'Ctrl+').replace('↵', 'Enter');
+  for (const k of document.querySelectorAll('.toolbar kbd, .menu kbd')) k.textContent = k.textContent.replace('⌘', 'Ctrl+').replace('↵', 'Enter');
   $('btnReveal').textContent = 'Show in Explorer';
   $('caDesc').textContent = 'To see HTTPS content, StopMyReq needs its local certificate in your trusted root store. '
     + 'Windows will ask you to confirm. The kill switch works without it.';

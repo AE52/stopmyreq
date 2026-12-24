@@ -66,6 +66,13 @@ function harEntry(e) {
   if (e.kind !== 'http') notes.push(e.kind);
   if (e.resTruncated || e.reqTruncated) notes.push('body cut at 2 MB');
   if (notes.length) out.comment = notes.join(', ');
+  // Lets a later import tell these apart from the comment
+  out._stopmyreq = { kind: e.kind, error: e.error || undefined, note: e.note || '', color: e.color || undefined, reqTruncated: e.reqTruncated || undefined, resTruncated: e.resTruncated || undefined };
+  if (e.kind === 'ws' && e.messages) { // same form as in browsers
+    const codes = { text: 1, binary: 2, close: 8, ping: 9, pong: 10 };
+    out._webSocketMessages = e.messages.filter((m) => m.state !== 'dropped' && codes[m.type]).map((m) => ({ type: m.dir === 'in' ? 'receive' : 'send', time: m.ts / 1000,
+      opcode: codes[m.type], data: m.data.toString(m.type === 'text' ? 'utf8' : 'base64') }));
+  }
   return out;
 }
 

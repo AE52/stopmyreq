@@ -4,10 +4,24 @@ const { buildSiteMap } = require('./sitemap');
 const R = require('./raw');
 const rules = require('./rules');
 const { searchHistory } = require('./search');
+const { saveProject, readProject } = require('./project');
+const { readHar } = require('./har');
 
-// app: { proxy, settings(), setSettings(patch) }
-function trafficCommands({ proxy, settings, setSettings }) {
+// app: { proxy, settings(), setSettings(patch), version, pickSave(options), pickOpen(options), sections }
+// sections: { name: { get(), set(data) } } is what other features in this process store in a project file.
+// The window sends and gets the sections of its own features (see ui/project.js).
+function trafficCommands({ proxy, settings, setSettings, version = '', pickSave, pickOpen, sections = {} }) {
   let searchRun = 0;
+  let projectFile = '';
+  let unknown = {};    // sections nobody here understands, saved again as they were
+  let opened = null;   // project that was read and waits for the user's yes
+
+  const builtIn = {
+    scope: { get: () => settings().scopeRules, set: (v) => setSettings({ scopeRules: cleanRules(v) }) },
+    rules: { get: () => settings().replaceRules, set: (v) => setSettings({ replaceRules: rules.cleanRules(v) }) },
+  };
+  const engine = { ...builtIn, ...sections };
+  const PROJECT = [{ name: 'StopMyReq project', extensions: ['smrproj'] }];
   return {
     // Ids of requests that contain a text. ids: only look at these. A new full search stops the one before (null).
     historySearch: ({ query, ids }) => {
@@ -16,6 +30,49 @@ function trafficCommands({ proxy, settings, setSettings }) {
       return searchHistory(list, query, () => run !== searchRun);
     },
     annotate: ({ id, note, color }) => proxy.annotate(id, { note, color }),
+
+    projectInfo: () => ({ file: projectFile }),
+    // ui: sections of the window. saveAs: ask for a file even if there is one
+    projectSave: async ({ ui = {}, saveAs = false }) => {
+      const file = (!saveAs && projectFile) || await pickSave({ title: 'Save project', defaultPath: projectFile || 'project.smrproj', filters: PROJECT });
+      if (!file) return null;
+      const data = { ...unknown };
+      for (const [name, s] of Object.entries(engine)) data[name] = await s.get();
+      const r = await saveProject(file, { app: version, sections: { ...data, ...ui }, entries: [...proxy.history.values()] });
+      projectFile = file;
+      return { file, count: r.entries };
+    },
+    // Reads a project and says what is in it. Nothing changes before projectApply.
+    projectOpen: async () => {
+      opened = null;
+      const file = await pickOpen({ title: 'Open project', filters: PROJECT });
+      if (!file) return null;
+      const store = proxy.newStore();
+      const { header, sections: found } = await readProject(file, store);
+      opened = { file, store, found };
+      return { file, saved: header.saved, count: store.entries.size, left: store.left, current: proxy.history.size,
+        scope: cleanRules(found.scope).filter((r) => r.enabled).length, rules: rules.cleanRules(found.rules).filter((r) => r.enabled).length };
+    },
+    projectCancel: () => { opened = null; },
+    projectApply: async () => {
+      if (!opened) throw new Error('No project is open');
+      const { file, store, found } = opened;
+      opened = null;
+      unknown = {};
+      for (const [name, data] of Object.entries(found)) if (!Object.hasOwn(engine, name)) unknown[name] = data;
+      // A project without a section starts empty, so nothing of the last one is left
+      for (const [name, s] of Object.entries(engine)) await s.set(found[name]);
+      proxy.replaceHistory(store);
+      projectFile = file;
+      return { file, ui: unknown };
+    },
+    harImport: async () => {
+      const file = await pickOpen({ title: 'Import HAR', filters: [{ name: 'HAR', extensions: ['har', 'json'] }] });
+      if (!file) return null;
+      const before = proxy.history.size;
+      const r = await readHar(file, (e) => proxy.addHistory(e, true));
+      return { ...r, left: Math.max(0, before + r.count - proxy.history.size) };
+    },
 
     messages: ({ id }) => proxy.messages(id),
     message: ({ id, n }) => proxy.message(id, n),

@@ -9,11 +9,11 @@ const X = require('./export');
 const { Scope } = require('./scope');
 const { Replacer, MAX_REPLACE_BODY } = require('./rules');
 const W = require('./ws');
+const { COLORS } = require('./project');
 const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
   'te', 'trailer', 'upgrade']);
-const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 const MAX_STORE = 2 * 1024 * 1024;       // per body
 const SMALL_BODY = 64 * 1024;            // uploads up to this size are read before they are sent on
 const MAX_MESSAGES = 5000;                // per WebSocket connection
@@ -143,6 +143,42 @@ function messageSummary(m) {
   else if (m.unread) text = '(could not be unpacked)';
   else text = m.type === 'binary' ? W.toHex(start.subarray(0, 48)).replace('\n', ' ') : start.toString('utf8');
   return { n: m.n, ts: m.ts, dir: m.dir, type: m.type, size: m.size, preview: text, truncated: m.truncated, packed: m.packed, frames: m.frames, state: m.state };
+}
+
+// Entries read from a project file, with the same limits as the live history
+class HistoryStore {
+  constructor(settings) {
+    this.S = settings;
+    this.entries = new Map();
+    this.bytes = 0;
+    this.left = 0; // entries dropped because of the limits
+  }
+
+  add(e) { this.entries.set(e.id, e); this.bytes += bodyBytes(e); this.trim(); }
+
+  // A message was added to the newest entry
+  grow(e, n) {
+    e.messageBytes += n;
+    this.bytes += n;
+    while (e.messages.length > MAX_MESSAGES || (e.messages.length > 1 && e.messageBytes > MESSAGE_BYTES)) {
+      const old = e.messages.shift();
+      const size = old.data.length + (old.original?.length || 0);
+      e.messageBytes -= size;
+      this.bytes -= size;
+      e.messagesLost++;
+    }
+    this.trim();
+  }
+
+  trim() {
+    const limit = this.S.historyLimit || 5000;
+    while (this.entries.size > 1 && (this.entries.size > limit || this.bytes > HISTORY_BYTES)) {
+      const [id, e] = this.entries.entries().next().value;
+      this.bytes -= bodyBytes(e);
+      this.entries.delete(id);
+      this.left++;
+    }
+  }
 }
 
 class InterceptProxy extends EventEmitter {
@@ -412,7 +448,6 @@ class InterceptProxy extends EventEmitter {
 
   // Record and hold the messages of an accepted WebSocket
   openSocket({ url, client, server, headers, target, entry, proc }) {
-    const key = entry?.id ?? Symbol('ws');
     const queued = new Map(); // message -> queue id
     if (entry) Object.assign(entry, { messages: [], messageBytes: 0, messageSeq: 0 });
     const conn = new W.WsConnection({ client, server, headers, hooks: {
@@ -434,10 +469,11 @@ class InterceptProxy extends EventEmitter {
       record: (dir, m, state) => (entry ? this.addMessage(entry, dir, m, state) : null),
       mark: (note, patch) => { if (note) this.markMessage(entry, note, patch); },
       error: (text) => { if (entry) this.patchHistory(entry, { error: text }); },
-      closed: () => { this.sockets.delete(key); this.endEntry(entry, target); },
+      closed: () => { this.sockets.delete(conn.key); this.endEntry(entry, target); },
     } });
     conn.target = target;
-    this.sockets.set(key, conn);
+    conn.key = entry?.id ?? Symbol('ws');
+    this.sockets.set(conn.key, conn);
     return conn;
   }
 
@@ -474,7 +510,7 @@ class InterceptProxy extends EventEmitter {
   }
 
   messageChanged(entry, note) {
-    if (!this.history.has(entry.id)) return;
+    if (this.history.get(entry.id) !== entry) return;
     let list = this.wsDirty.get(entry.id);
     if (!list) this.wsDirty.set(entry.id, list = new Set());
     list.add(note);
@@ -779,7 +815,7 @@ class InterceptProxy extends EventEmitter {
   patchHistory(e, patch) {
     const before = bodyBytes(e);
     Object.assign(e, patch);
-    if (!this.history.has(e.id)) return;
+    if (this.history.get(e.id) !== e) return; // cleared, or another project was opened
     this.histBytes += bodyBytes(e) - before;
     this.trimHistory();
     this.markDirty(e.id);
@@ -876,10 +912,27 @@ class InterceptProxy extends EventEmitter {
   }
 
   clearHistory() {
-    this.history.clear();
-    this.histBytes = 0;
-    this.emit('history-clear');
+    this.replaceHistory(new HistoryStore(this.S));
   }
+
+  // Show the entries of a store (an opened project) instead of the current ones
+  replaceHistory({ entries, bytes }) {
+    this.history = entries;
+    this.histBytes = bytes;
+    this.histSeq = Math.max(this.histSeq, ...[...entries.keys()].slice(-1));
+    this.dirty.clear();
+    this.wsDirty.clear();
+    // Open connections go on, but they have no place in the new history
+    for (const [key, c] of [...this.sockets]) {
+      if (typeof key === 'symbol') continue;
+      this.sockets.delete(key);
+      this.sockets.set(c.key = Symbol('ws'), c);
+    }
+    this.emit('history-clear');
+    this.refreshHistory();
+  }
+
+  newStore() { return new HistoryStore(this.S); }
 
   // ---------- Repeater ----------
 
