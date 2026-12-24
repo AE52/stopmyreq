@@ -11,6 +11,7 @@ const { processForPort } = require('./system');
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
   'te', 'trailer', 'upgrade']);
 const MAX_STORE = 2 * 1024 * 1024;       // per body
+const SMALL_BODY = 64 * 1024;            // uploads up to this size are read before they are sent on
 const HISTORY_BYTES = 256 * 1024 * 1024;  // all stored bodies together
 const agents = {
   'http:': new http.Agent({ keepAlive: true, maxSockets: 64 }),
@@ -47,7 +48,23 @@ function collect(stream) {
     stream.on('data', (c) => chunks.push(c));
     stream.on('end', () => resolve(Buffer.concat(chunks)));
     stream.on('error', reject);
+    stream.on('close', () => reject(new Error('Connection closed')));
   });
+}
+
+// Keeps the first 2 MB of a passing stream for history
+class Tee {
+  constructor(stream) {
+    this.chunks = [];
+    this.size = 0;
+    stream.on('data', (c) => {
+      if (this.size < MAX_STORE) this.chunks.push(c);
+      this.size += c.length;
+    });
+  }
+
+  get body() { return Buffer.concat(this.chunks).subarray(0, MAX_STORE); }
+  get truncated() { return this.size > MAX_STORE; }
 }
 
 class InterceptProxy extends EventEmitter {
@@ -219,16 +236,21 @@ class InterceptProxy extends EventEmitter {
       return res.end('StopMyReq: kill switch is on, request blocked.');
     }
 
-    let body;
-    try { body = await collect(req); } catch { return; }
+    const intercepted = target && this.S.intercept && this.inScope(url);
+    // Big and open-ended uploads are streamed (body stays null) unless something here needs all of it
+    const length = req.headers['content-length'];
+    let body = null;
+    if (length == null && !req.headers['transfer-encoding']) body = Buffer.alloc(0);
+    else if (intercepted || Number(length) <= SMALL_BODY) {
+      try { body = await collect(req); } catch { return; }
+    }
     let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
     let method = req.method;
     let reqUrl = url;
     const entry = target && this.S.capture
-      ? this.addHistory({ method, url, proc, reqHeaders: headers, ...storedReqBody(body) }) : null;
+      ? this.addHistory({ method, url, proc, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) }) : null;
 
     // Intercept (request stage)
-    const intercepted = target && this.S.intercept && this.inScope(url);
     if (intercepted) {
       const raw = R.buildRawRequest({ method, url, headers, body: R.bodyForDisplay(body, headers) });
       const d = await this.enqueue({ stage: 'request', method, url, raw, proc, entry });
@@ -251,32 +273,40 @@ class InterceptProxy extends EventEmitter {
       if (this.S.kill) return req.socket.destroy();
     }
 
-    this.forward({ method, url: reqUrl, headers, body, target, entry, res, intercepted });
+    this.forward({ method, url: reqUrl, headers, body, req, target, entry, res, intercepted });
   }
 
-  forward({ method, url, headers, body, target, entry, res, intercepted }) {
+  // body: Buffer, or null to stream it from req
+  forward({ method, url, headers, body, req, target, entry, res, intercepted }) {
     let u;
     try { u = new URL(url); } catch (e) {
       res.writeHead(400); return res.end(e.message);
     }
     const mod = u.protocol === 'https:' ? https : http;
     const hdrs = toHeaderObject(headers);
-    if (body.length || !['GET', 'HEAD', 'DELETE', 'OPTIONS'].includes(method)) hdrs['content-length'] = String(body.length);
+    if (!body) {
+      if (req.headers['content-length'] != null) hdrs['content-length'] = req.headers['content-length'];
+      else hdrs['transfer-encoding'] = 'chunked';
+    } else if (body.length || !['GET', 'HEAD', 'DELETE', 'OPTIONS'].includes(method)) hdrs['content-length'] = String(body.length);
     const up = mod.request({
       protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
-      method, headers: hdrs, agent: agents[u.protocol], servername: u.hostname,
+      method, headers: hdrs, servername: u.hostname,
+      agent: body ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
     });
     up.target = target;
     this.upstreams.add(up);
     const t0 = Date.now();
+    let answered = false;
     up.on('error', (e) => {
       this.upstreams.delete(up);
+      if (answered) return; // early answer, the rest of the upload is not wanted
       if (entry) this.patchHistory(entry, { error: e.message, done: true });
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`StopMyReq: ${e.message}`); }
       else res.destroy();
     });
     up.on('response', async (ur) => {
       this.upstreams.delete(up);
+      answered = true;
       const resHeaders = R.pairsFromRaw(ur.rawHeaders);
       if (entry) this.patchHistory(entry, { status: ur.statusCode, statusText: ur.statusMessage, resHeaders, ms: Date.now() - t0 });
 
@@ -314,24 +344,22 @@ class InterceptProxy extends EventEmitter {
       // Stream it through, keep the first 2 MB for history
       const h = resHeaders.filter(([k]) => !HOP.has(k.toLowerCase()));
       try { res.writeHead(ur.statusCode, ur.statusMessage, flatPairs(h)); } catch { return res.destroy(); }
-      const chunks = [];
-      let stored = 0;
-      let size = 0;
-      ur.on('data', (c) => {
-        size += c.length;
-        if (entry && stored < MAX_STORE) { chunks.push(c); stored += c.length; }
-      });
+      const tee = entry && new Tee(ur);
       ur.pipe(res);
       ur.on('end', () => {
-        if (entry) {
-          const buf = Buffer.concat(chunks);
-          this.patchHistory(entry, { resBody: buf.subarray(0, MAX_STORE), resTruncated: size > MAX_STORE, size, done: true });
-        }
+        if (entry) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size, done: true });
       });
       ur.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
       res.on('close', () => { if (!ur.complete) ur.destroy(); });
     });
-    up.end(body);
+    if (body) return up.end(body);
+    const tee = entry && new Tee(req);
+    req.pipe(up);
+    up.on('close', () => { req.unpipe(up); req.resume(); }); // read the rest so the client gets the answer
+    req.on('close', () => {
+      if (entry) this.patchHistory(entry, { reqBody: tee.body, reqTruncated: tee.truncated });
+      if (!req.complete) up.destroy();
+    });
   }
 
   serveLocal(req, res) {

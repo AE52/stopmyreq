@@ -57,6 +57,55 @@ test('forwards and records', async () => {
   assert.ok(e.done);
 });
 
+// Raw request to the proxy for a server given by port, resolves with everything that came back
+function rawVia(port, text, onData) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(proxy.server.address().port, '127.0.0.1', () => s.write(text));
+    let buf = '';
+    s.on('data', (d) => { buf += d.toString('latin1'); onData?.(buf, s); });
+    s.on('close', () => resolve(buf));
+    s.on('error', reject);
+  });
+}
+
+async function withServer(handler, fn) {
+  const srv = handler instanceof http.Server || handler instanceof net.Server ? handler : http.createServer(handler);
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try { return await fn(srv.address().port); } finally { srv.closeAllConnections?.(); srv.close(); }
+}
+
+test('uploads are streamed while they arrive', async () => {
+  // The server answers each chunk, the client sends the next one only after that
+  await withServer((req, res) => {
+    assert.equal(req.headers['transfer-encoding'], 'chunked');
+    req.on('data', (c) => res.write(`got ${c};`));
+    req.on('end', () => res.end('bye'));
+  }, async (port) => {
+    let step = 0;
+    const reply = await rawVia(port, `POST http://127.0.0.1:${port}/s HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n`, (buf, s) => {
+      if (step === 0 && buf.includes('got a;')) { step = 1; s.write('1\r\nb\r\n'); }
+      if (step === 1 && buf.includes('got b;')) { step = 2; s.write('0\r\n\r\n'); }
+    });
+    assert.match(reply, /bye/);
+    await tick();
+    const e = [...proxy.history.values()].pop();
+    assert.equal(e.reqBody.toString(), 'ab');
+    assert.ok(e.done);
+  });
+});
+
+test('an early answer to a big upload gets through', async () => {
+  await withServer((req, res) => { res.writeHead(413, { connection: 'close' }); res.end('too big'); req.resume(); }, async (port) => {
+    const r = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: proxy.port, method: 'POST', path: `http://127.0.0.1:${port}/up`,
+        headers: { host: `127.0.0.1:${port}`, 'content-length': 1e6 } }, (res) => { resolve(res.statusCode); res.resume(); req.end(Buffer.alloc(1e6 - 10)); });
+      req.on('error', reject);
+      req.write('0123456789');
+    });
+    assert.equal(r, 413);
+  });
+});
+
 test('kill switch blocks requests and tunnels', async () => {
   settings.kill = true;
   try {
