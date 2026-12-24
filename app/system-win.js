@@ -121,13 +121,18 @@ function processForPort(clientPort) {
 
 const NT = `Add-Type -Namespace SMR -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);' | Out-Null`;
 
-// Sets $procs to the network service processes of the given browsers
+// Chromium has a network service process. Firefox uses its main process, and the "socket" child for WebRTC.
+const CHROMIUM_NET = "$_.CommandLine -like '*network.mojom.NetworkService*'";
+const FIREFOX_NET = "($_.Name -eq 'firefox.exe' -and $_.CommandLine -and ($_.CommandLine -notlike '*-contentproc*' -or $_.CommandLine -match ' socket\\s*$'))";
+
+// Sets $procs to the network processes of the given browsers
 function findScript(ids) {
   const exes = BROWSERS.filter((b) => ids.includes(b.id)).flatMap((b) => b.win.map((n) => `Name='${n}.exe'`));
-  return `$procs = @(Get-CimInstance Win32_Process -Filter "${exes.join(' OR ') || "Name=''"}" | Where-Object { $_.CommandLine -like '*network.mojom.NetworkService*' })`;
+  const test = ids.includes('firefox') ? `${CHROMIUM_NET} -or ${FIREFOX_NET}` : CHROMIUM_NET;
+  return `$procs = @(Get-CimInstance Win32_Process -Filter "${exes.join(' OR ') || "Name=''"}" | Where-Object { ${test} })`;
 }
 
-// Network service processes of the given browsers (all known browsers by default)
+// Network processes of the given browsers (all known browsers by default)
 async function networkPids(ids = IDS) {
   const { stdout } = await ps(`${findScript(ids)}
 $procs | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`);
@@ -137,6 +142,11 @@ $procs | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`);
     if (m) out.push({ pid: Number(m[1]), browser: browserForExe(m[2]), stopped: false });
   }
   return out;
+}
+
+async function inspect(ids = IDS) {
+  const pids = await networkPids(ids);
+  return { pids, running: [...new Set(pids.map((p) => p.browser))], unsure: [] };
 }
 
 // freeze: pause the selected browsers. Resume always covers every known browser.
@@ -150,4 +160,4 @@ $procs.Count`);
   return Number(stdout.trim()) || 0;
 }
 
-module.exports = { SystemProxy, processForPort, networkPids, freezeBrowsers };
+module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers, findScript };

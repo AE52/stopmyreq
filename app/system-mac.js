@@ -1,7 +1,7 @@
-// macOS integration: system proxy, which process a connection comes from, pausing Chrome's network process.
+// macOS integration: system proxy, which process a connection comes from, pausing the browser's network process.
 const fs = require('fs');
 const { execFile } = require('child_process');
-const { IDS, browserForApp, outerApp } = require('./browsers');
+const { IDS, browserForApp, outerApp, isSafari, isFirefoxNetwork, isWebKitNetwork, webKitServices } = require('./browsers');
 
 const run = (cmd, args) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: 10000 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout), stderr: String(stderr) }));
@@ -70,13 +70,48 @@ class SystemProxy {
   }
 }
 
+// ---------- Safari's network process ----------
+
+// Own processes: [{ pid, stat, path }]
+async function ownProcesses(exec) {
+  const { stdout } = await exec('ps', ['-xo', 'pid=,stat=,comm=']);
+  return [...stdout.matchAll(/^\s*(\d+)\s+(\S+)\s+(.*?)\s*$/gm)].map((m) => ({ pid: Number(m[1]), stat: m[2], path: m[3] }));
+}
+
+// The WebKit network processes that belong to Safari: { running, pids }. pids is null if that can't be told for sure.
+// Other apps have processes with the same name, so there is no guessing here: pausing one would freeze that app.
+async function safariNetwork(processes, exec) {
+  const safaris = processes.filter((p) => isSafari(p.path));
+  const pids = [];
+  for (const { pid } of safaris) {
+    const { err, stdout } = await exec('launchctl', ['print', `pid/${pid}`]);
+    const list = err ? null : webKitServices(stdout, pid);
+    if (!list) return { running: true, pids: null };
+    pids.push(...list);
+  }
+  const real = new Set(processes.filter((p) => isWebKitNetwork(p.path)).map((p) => p.pid));
+  const found = pids.filter((pid) => real.has(pid));
+  // Safari runs, there are such processes, and launchd names none for it: maybe they are started in another way now
+  const odd = safaris.length > 0 && !found.length && real.size > 0;
+  return { running: safaris.length > 0, pids: odd ? null : found };
+}
+
 // ---------- client port -> process ----------
 
-const procCache = new Map(); // pid -> { name, isChrome }
+const procCache = new Map(); // pid -> { pid, name, browser }
 
-async function processForPort(clientPort) {
+async function describe(pid, path, exec) {
+  const app = outerApp(path);
+  if (app || !isWebKitNetwork(path)) return { pid, name: app || path.split('/').pop(), browser: browserForApp(app) };
+  const { pids } = await safariNetwork(await ownProcesses(exec), exec);
+  if (pids?.includes(pid)) return { pid, name: 'Safari', browser: 'safari' };
+  // Another app, or not known. Neither may count as Safari.
+  return { pid, name: path.split('/').pop(), browser: null, unsure: !pids };
+}
+
+async function processForPort(clientPort, { exec = run, cache = procCache } = {}) {
   // Client side of the connection: the socket whose source port is clientPort (not our own process)
-  const { stdout } = await run('lsof', ['-nP', '-a', `-iTCP:${clientPort}`, '-sTCP:ESTABLISHED', '-Fpn']);
+  const { stdout } = await exec('lsof', ['-nP', '-a', `-iTCP:${clientPort}`, '-sTCP:ESTABLISHED', '-Fpn']);
   let pid = null;
   let cur = null;
   for (const line of stdout.split('\n')) {
@@ -84,42 +119,68 @@ async function processForPort(clientPort) {
     else if (line[0] === 'n' && cur !== process.pid && line.includes(`:${clientPort}->`)) { pid = cur; break; }
   }
   if (!pid) return null;
-  let info = procCache.get(pid);
+  let info = cache.get(pid);
   if (!info) {
-    const r = await run('ps', ['-o', 'comm=', '-p', String(pid)]);
-    const full = r.stdout.trim();
-    const app = outerApp(full);
-    info = { pid, name: app || full.split('/').pop(), browser: browserForApp(app) };
-    procCache.set(pid, info);
-    if (procCache.size > 500) procCache.delete(procCache.keys().next().value);
+    const r = await exec('ps', ['-o', 'comm=', '-p', String(pid)]);
+    info = await describe(pid, r.stdout.trim(), exec);
+    if (info.unsure) return info; // ask again next time
+    cache.set(pid, info);
+    if (cache.size > 500) cache.delete(cache.keys().next().value);
   }
   return info;
 }
 
 // ---------- pausing the browser's network process ----------
 
-// Network service processes of the given browsers (all known browsers by default)
-async function networkPids(ids = IDS) {
-  const { stdout } = await run('ps', ['-axo', 'pid=,stat=,command=']);
-  const out = [];
+// Processes to pause for the given browsers (all known browsers by default), and what is running:
+// { pids: [{ pid, browser, stopped }], running: [ids], unsure: [ids] }. unsure: running, but its process can't be told apart.
+async function inspect(ids = IDS, { exec = run } = {}) {
+  const { stdout } = await exec('ps', ['-axo', 'pid=,stat=,command=']);
+  const pids = [];
+  const commands = new Map();
   for (const line of stdout.split('\n')) {
     const m = line.match(/^\s*(\d+)\s+(\S+)\s+(.*)$/);
     if (!m) continue;
     const cmd = m[3];
+    commands.set(Number(m[1]), cmd);
     if (!cmd.includes('network.mojom.NetworkService')) continue;
     const browser = browserForApp(outerApp(cmd));
-    if (browser && ids.includes(browser)) out.push({ pid: Number(m[1]), browser, stopped: m[2].includes('T') });
+    if (browser && ids.includes(browser)) pids.push({ pid: Number(m[1]), browser, stopped: m[2].includes('T') });
   }
-  return out;
+  const running = new Set(pids.map((p) => p.browser));
+  const unsure = [];
+  if (ids.includes('firefox') || ids.includes('safari')) {
+    const own = await ownProcesses(exec);
+    const add = (p, browser) => { pids.push({ pid: p.pid, browser, stopped: p.stat.includes('T') }); running.add(browser); };
+    if (ids.includes('firefox')) for (const p of own) if (isFirefoxNetwork(p.path, commands.get(p.pid) || '')) add(p, 'firefox');
+    if (ids.includes('safari')) {
+      const safari = await safariNetwork(own, exec);
+      if (safari.running) running.add('safari');
+      if (!safari.pids) unsure.push('safari');
+      else for (const p of own) if (safari.pids.includes(p.pid)) add(p, 'safari');
+    }
+  }
+  return { pids, running: [...running], unsure };
 }
 
+const networkPids = async (ids, deps) => (await inspect(ids, deps)).pids;
+
+const paused = new Set(); // Safari's processes this run has paused. Safari may be gone or unclear when they are resumed.
+
 // freeze: pause the selected browsers. Resume always covers every known browser.
-async function freezeBrowsers(freeze, ids = IDS) {
-  const pids = await networkPids(freeze ? ids : IDS);
+async function freezeBrowsers(freeze, ids = IDS, { exec = run, kill = (pid, sig) => process.kill(pid, sig) } = {}) {
+  const pids = await networkPids(freeze ? ids : IDS, { exec });
+  const signal = (pid) => { try { kill(pid, freeze ? 'SIGSTOP' : 'SIGCONT'); } catch { /* process is gone */ } };
   for (const p of pids) {
-    try { process.kill(p.pid, freeze ? 'SIGSTOP' : 'SIGCONT'); } catch { /* process is gone */ }
+    signal(p.pid);
+    if (freeze && p.browser === 'safari') paused.add(p.pid);
+    else paused.delete(p.pid);
+  }
+  if (!freeze && paused.size) {
+    for (const p of await ownProcesses(exec)) if (paused.has(p.pid) && isWebKitNetwork(p.path) && p.stat.includes('T')) signal(p.pid);
+    paused.clear();
   }
   return pids.length;
 }
 
-module.exports = { SystemProxy, processForPort, networkPids, freezeBrowsers };
+module.exports = { SystemProxy, processForPort, inspect, networkPids, freezeBrowsers };
