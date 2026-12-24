@@ -13,6 +13,8 @@ const { Tools } = require('./tools');
 const { migrateScope, cleanRules } = require('./scope');
 const { cleanRules: cleanReplaceRules } = require('./rules');
 const { trafficCommands } = require('./traffic');
+const { cleanScripts } = require('./scripts');
+const { createScriptWindow } = require('./script-window');
 
 const isMac = process.platform === 'darwin';
 
@@ -41,6 +43,7 @@ const DEFAULTS = {
   interceptInScope: false,
   captureInScope: false,
   replaceRules: [],    // match and replace, see rules.js
+  scripts: [],         // see scripts.js
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
@@ -67,6 +70,7 @@ function loadSettings() {
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
   s.scopeRules = cleanRules(s.scopeRules);
   s.replaceRules = cleanReplaceRules(s.replaceRules);
+  s.scripts = cleanScripts(s.scripts);
   return s;
 }
 
@@ -81,8 +85,9 @@ function send(msg) {
 }
 
 function status() {
+  const { scripts, ...settings } = S; // the window asks for scripts itself, and MCP does not get them
   return {
-    type: 'status', settings: { ...S }, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
+    type: 'status', settings, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
     port: proxy?.port || S.port, listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
     caPath: ca?.certPath,
     mcp: { running: !!mcp?.running, port: mcp?.port || S.mcpPort, error: mcp?.error || '' },
@@ -322,7 +327,7 @@ app.whenReady().then(async () => {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
-  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile, setSettings, createRunner: createScriptWindow });
   traffic = trafficCommands({
     proxy, settings: () => S, setSettings, version: app.getVersion(),
     pickSave: async (o) => { const r = await dialog.showSaveDialog(win, o); return r.canceled ? '' : r.filePath; },

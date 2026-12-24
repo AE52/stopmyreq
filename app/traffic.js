@@ -1,4 +1,5 @@
 // Commands of the traffic features (scope, site map, ...) for the UI. main.js passes unknown commands on to these.
+const path = require('path');
 const { Scope, cleanRules, ruleError, ruleFromUrl, sameRule } = require('./scope');
 const { buildSiteMap } = require('./sitemap');
 const R = require('./raw');
@@ -6,9 +7,10 @@ const rules = require('./rules');
 const { searchHistory } = require('./search');
 const { saveProject, readProject } = require('./project');
 const { readHar } = require('./har');
+const { cleanScripts } = require('./scripts');
 
 // app: { proxy, settings(), setSettings(patch), version, pickSave(options), pickOpen(options), sections, beforeOpen() }
-// sections: { name: { get(), set(data) } } is what other features in this process store in a project file.
+// sections: { name: { get(), set(data, { file }) } } is what other features in this process store in a project file.
 // The window sends and gets the sections of its own features (see ui/project.js).
 function trafficCommands({ proxy, settings, setSettings, version = '', pickSave, pickOpen, sections = {}, beforeOpen }) {
   let searchRun = 0;
@@ -51,7 +53,8 @@ function trafficCommands({ proxy, settings, setSettings, version = '', pickSave,
       const { header, sections: found } = await readProject(file, store);
       opened = { file, store, found };
       return { file, saved: header.saved, count: store.entries.size, left: store.left, current: proxy.history.size,
-        scope: cleanRules(found.scope).filter((r) => r.enabled).length, rules: rules.cleanRules(found.rules).filter((r) => r.enabled).length };
+        scope: cleanRules(found.scope).filter((r) => r.enabled).length, rules: rules.cleanRules(found.rules).filter((r) => r.enabled).length,
+        scripts: cleanScripts(found.scripts?.items).length, ownScripts: (settings().scripts || []).filter((s) => !s.from).length };
     },
     projectCancel: () => { opened = null; },
     projectApply: async () => {
@@ -62,7 +65,7 @@ function trafficCommands({ proxy, settings, setSettings, version = '', pickSave,
       unknown = {};
       for (const [name, data] of Object.entries(found)) if (!Object.hasOwn(engine, name)) unknown[name] = data;
       // A project without a section starts empty, so nothing of the last one is left
-      for (const [name, s] of Object.entries(engine)) await s.set(found[name]);
+      for (const [name, s] of Object.entries(engine)) await s.set(found[name], { file: path.basename(file) });
       proxy.replaceHistory(store);
       projectFile = file;
       return { file, ui: unknown };

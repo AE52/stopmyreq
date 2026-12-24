@@ -208,7 +208,7 @@ function buildToolTools({ proxy, tools, status, setSettings }, { write, obj, RO,
       inputSchema: obj({
         host: { type: 'string', description: 'Only this host (substring match)' },
         severity: { type: 'string', enum: SEVERITIES },
-        kind: { type: 'string', enum: ['passive', 'active'] },
+        kind: { type: 'string', enum: ['passive', 'active', 'script'] },
         limit: { type: 'integer', minimum: 1, maximum: 500, description: 'Default 100' },
       }),
       annotations: { ...RO, title: 'List findings' },
