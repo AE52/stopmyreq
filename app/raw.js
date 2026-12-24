@@ -6,7 +6,7 @@ const BINARY_PLACEHOLDER = '[[binary body, sent unchanged]]';
 function bufToText(buf) {
   if (!buf || !buf.length) return '';
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
   } catch {
     return null;
   }
@@ -32,11 +32,22 @@ function buildRawRequest({ method, url, headers, body }) {
   return lines.join('\n') + '\n\n' + (body ?? '');
 }
 
+// The body keeps its line endings, multipart uploads need them
 function splitHeadBody(raw) {
-  const norm = raw.replace(/\r\n/g, '\n');
-  const idx = norm.indexOf('\n\n');
-  if (idx < 0) return { head: norm.replace(/\n+$/, ''), body: '' };
-  return { head: norm.slice(0, idx), body: norm.slice(idx + 2) };
+  const m = raw.match(/\r?\n\r?\n/);
+  const lines = (s) => s.replace(/\r\n/g, '\n');
+  if (!m) return { head: lines(raw).replace(/\n+$/, ''), body: '' };
+  return { head: lines(raw.slice(0, m.index)), body: raw.slice(m.index + m[0].length) };
+}
+
+// Text editors turn \r\n into \n. Returns null if that is the only difference to the original,
+// or the edited text with the line endings the original had.
+function editedText(edited, original) {
+  if (edited === original) return null;
+  if (!original.includes('\r\n') || edited.includes('\r')) return edited;
+  if (edited === original.replace(/\r\n?/g, '\n')) return null;
+  if (/(^|[^\r])\n/.test(original)) return edited; // mixed, can't tell which ones were changed
+  return edited.replace(/\n/g, '\r\n');
 }
 
 function parseHeaderLines(lines) {
@@ -83,15 +94,37 @@ function parseRawResponse(raw) {
   return { status: Number(m[1]), statusText: m[2], headers: parseHeaderLines(rest), body };
 }
 
-function decodeBody(buf, encoding) {
+const MAX_DECODED = 64 * 1024 * 1024; // a small body can unpack to gigabytes
+const Z = zlib.constants;
+
+// Undo Content-Encoding. partial: the end is missing, return what can be read. Returns null if it does not work.
+function unpack(buf, encoding, partial = false) {
   if (!buf || !buf.length) return buf;
-  const enc = String(encoding || '').toLowerCase().trim();
+  const o = { maxOutputLength: MAX_DECODED };
+  const flush = (v) => (partial ? { ...o, finishFlush: v } : o);
+  const steps = String(encoding || '').toLowerCase().split(',').map((s) => s.trim()).filter((s) => s && s !== 'identity');
   try {
-    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf);
-    if (enc === 'deflate') { try { return zlib.inflateSync(buf); } catch { return zlib.inflateRawSync(buf); } }
-    if (enc === 'br') return zlib.brotliDecompressSync(buf);
-    if (enc === 'zstd' && zlib.zstdDecompressSync) return zlib.zstdDecompressSync(buf);
-  } catch { /* show as is */ }
+    for (const enc of steps.reverse()) {
+      if (enc === 'gzip' || enc === 'x-gzip') buf = zlib.gunzipSync(buf, flush(Z.Z_SYNC_FLUSH));
+      else if (enc === 'deflate') { try { buf = zlib.inflateSync(buf, flush(Z.Z_SYNC_FLUSH)); } catch { buf = zlib.inflateRawSync(buf, flush(Z.Z_SYNC_FLUSH)); } }
+      else if (enc === 'br') buf = zlib.brotliDecompressSync(buf, flush(Z.BROTLI_OPERATION_FLUSH));
+      else if (enc === 'zstd' && zlib.zstdDecompressSync) buf = zlib.zstdDecompressSync(buf, flush(Z.ZSTD_e_flush));
+      else return null;
+    }
+    return buf;
+  } catch { return null; }
+}
+
+// For display: unreadable bodies are shown as they are
+const decodeBody = (buf, encoding, partial) => unpack(buf, encoding, partial) ?? buf;
+
+// Drop a character that was cut in half at the end
+function trimCut(buf) {
+  for (let i = 1; i <= 3 && i <= buf.length; i++) {
+    const c = buf[buf.length - i];
+    if (c >= 0xc0) return buf.subarray(0, buf.length - i);
+    if (c < 0x80) break;
+  }
   return buf;
 }
 
@@ -99,13 +132,13 @@ function decodeBody(buf, encoding) {
 function bodyForDisplay(buf, headers, truncated) {
   if (!buf || !buf.length) return '';
   const enc = headers.find(([k]) => k.toLowerCase() === 'content-encoding')?.[1];
-  const plain = decodeBody(buf, enc);
-  const text = bufToText(plain);
+  const plain = decodeBody(buf, enc, truncated);
+  const text = bufToText(truncated ? trimCut(plain) : plain);
   const note = truncated ? '\n\n[... truncated]' : '';
   return text == null ? BINARY_PLACEHOLDER : text + note;
 }
 
 module.exports = {
-  BINARY_PLACEHOLDER, bufToText, pairsFromRaw, buildRawRequest, parseRawRequest,
-  buildRawResponse, parseRawResponse, decodeBody, bodyForDisplay,
+  BINARY_PLACEHOLDER, editedText, bufToText, pairsFromRaw, buildRawRequest, parseRawRequest,
+  buildRawResponse, parseRawResponse, unpack, decodeBody, bodyForDisplay,
 };

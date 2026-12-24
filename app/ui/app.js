@@ -14,6 +14,11 @@ const hRows = new Map();
 let hSel = null;
 let hStatusFilter = '';
 
+// Feature files add functions here
+const onStatus = []; // called with every status
+const onTab = [];    // called with the name of the opened tab
+const onDetail = []; // called with the details of the selected request
+
 // ---------- helpers ----------
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -91,7 +96,9 @@ for (const b of document.querySelectorAll('[data-copy]')) {
 
 // ---------- events from main ----------
 
+let ready = false; // the other scripts are loaded
 window.smr.onEvent((m) => {
+  if (!ready) return; // the snapshot has it
   switch (m.type) {
     case 'status': return renderStatus(m);
     case 'queue-add': queue.set(m.data.id, m.data); return renderQueue();
@@ -104,11 +111,13 @@ window.smr.onEvent((m) => {
     case 'history-clear':
       hist.clear(); hRows.clear(); $('hBody').innerHTML = ''; hSel = null;
       setView('hReq', ''); setView('hRes', '');
+      for (const fn of onDetail) fn(null);
       return updateHInfo();
   }
 });
 
 async function init() {
+  ready = true;
   const snap = await call('snapshot');
   for (const it of snap.queue) queue.set(it.id, it);
   renderStatus(snap.status);
@@ -118,7 +127,6 @@ async function init() {
   addHistory(snap.history);
   setView('hReq', '', 'Select a request above.');
   setView('hRes', '');
-  updateRepeaterTarget();
 }
 
 // ---------- top bar, sidebar, banners ----------
@@ -141,6 +149,7 @@ function renderStatus(s) {
   $('tglIntercept').checked = !!S.intercept;
   $('tglCapture').checked = !!S.capture;
   $('chkResponses').checked = !!S.interceptResponses;
+  $('chkMessages').checked = !!S.interceptMessages;
 
   $('hlProxy').className = `led ${s.listening ? 'on' : 'off'}`;
   $('hlPort').textContent = `:${s.port}`;
@@ -171,6 +180,7 @@ function renderStatus(s) {
 
   if (!queue.size) renderQueueEmpty();
   renderMcp(s);
+  for (const fn of onStatus) fn(s);
 }
 
 const set = (patch) => call('set', { patch }).catch((e) => toast(e.message, 'error'));
@@ -180,6 +190,7 @@ $('btnRelease').onclick = () => set({ kill: false });
 $('tglIntercept').onchange = (e) => set({ intercept: e.target.checked });
 $('tglCapture').onchange = (e) => set({ capture: e.target.checked });
 $('chkResponses').onchange = (e) => set({ interceptResponses: e.target.checked });
+$('chkMessages').onchange = (e) => set({ interceptMessages: e.target.checked });
 
 for (const b of document.querySelectorAll('nav button')) {
   b.onclick = () => showTab(b.dataset.tab);
@@ -191,6 +202,7 @@ function showTab(name) {
     if (!settingsDirty()) fillSettingsForm();
     loadBrowsers();
   }
+  for (const fn of onTab) fn(name);
 }
 const activeTab = () => document.querySelector('.tab.active').id;
 
@@ -207,6 +219,11 @@ function renderQueueEmpty() {
 }
 $('qEmptyBtn').onclick = () => set({ intercept: true });
 
+function stageText(it) {
+  if (it.stage === 'message') return it.dir === 'in' ? 'To browser' : 'To server';
+  return it.stage === 'response' ? `Response ${it.status}` : 'Request';
+}
+
 function renderQueue() {
   if (qSel == null || !queue.has(qSel)) qSel = queue.keys().next().value ?? null;
   const list = $('qList');
@@ -218,7 +235,7 @@ function renderQueue() {
     row.append(
       el('span', `m ${it.method}`, it.method),
       el('span', 'q-host', host || it.url),
-      el('span', `stage${isRes ? ' res' : ''}`, isRes ? `Response ${it.status}` : 'Request'),
+      el('span', `stage${isRes || it.dir === 'in' ? ' res' : ''}`, stageText(it)),
       el('span', 'q-path', path),
     );
     if (it.process) row.append(el('span', 'q-meta', it.process));
@@ -235,16 +252,17 @@ function renderQueue() {
   } else {
     ed.disabled = false;
     if (ed.dataset.id !== String(qSel)) { ed.value = edits.get(qSel) ?? cur.raw; ed.dataset.id = String(qSel); }
-    $('qTitle').textContent = `${cur.stage === 'response' ? 'Response' : 'Request'} #${cur.id} · ${cur.method} ${cur.url}`;
+    $('qTitle').textContent = `${cur.stage === 'message' ? `Message (${stageText(cur).toLowerCase()}${cur.binary ? ', hex bytes' : ''})` : cur.stage === 'response' ? 'Response' : 'Request'} #${cur.id} · ${cur.method} ${cur.url}`;
   }
   updateEditedChip();
-  for (const id of ['btnForward', 'btnDrop', 'btnQToRepeater']) $(id).disabled = !cur;
+  for (const id of ['btnForward', 'btnDrop']) $(id).disabled = !cur;
+  $('btnQToRepeater').disabled = cur?.stage !== 'request';
   for (const id of ['btnForwardAll', 'btnDropAll']) $(id).disabled = !queue.size;
 }
 
 function updateEditedChip() {
   const cur = queue.get(qSel);
-  $('qEdited').classList.toggle('hidden', !cur || $('qEditor').value === cur.raw);
+  $('qEdited').classList.toggle('hidden', !cur || $('qEditor').value === cur.raw.replace(/\r\n?/g, '\n'));
 }
 
 function selectQueue(id) {
@@ -264,7 +282,7 @@ async function forwardSel() {
   if (qSel == null) return;
   const it = queue.get(qSel);
   const raw = $('qEditor').value;
-  await call('forward', { id: qSel, raw: raw === it?.raw ? undefined : raw });
+  try { await call('forward', { id: qSel, raw: raw === it?.raw ? undefined : raw }); } catch (e) { toast(cleanErr(e), 'error'); }
 }
 async function dropSel() { if (qSel != null) await call('drop', { id: qSel }); }
 
@@ -284,9 +302,7 @@ function rowMatches(h) {
   if ($('hHideStatic').checked && STATIC_RE.test(h.path)) return false;
   if (hStatusFilter === 'err' && !h.error) return false;
   if (hStatusFilter && hStatusFilter !== 'err' && String(h.status ?? '')[0] !== hStatusFilter) return false;
-  const f = $('hFilter').value.trim().toLowerCase();
-  if (!f) return true;
-  return `${h.method} ${h.url} ${h.status ?? ''} ${h.mime} ${h.process}`.toLowerCase().includes(f);
+  return extraMatch(h); // search.js
 }
 
 function td(text, cls, title) {
@@ -312,6 +328,8 @@ function fillRow(tr, h) {
     td(h.mime, 'dim'), td(fmtSize(h.size), 'n'), td(h.ms != null ? `${h.ms} ms` : '', 'n'),
     td(new Date(h.ts).toLocaleTimeString([], { hour12: false }), 'dim'), td(h.process, 'dim'),
   );
+  if (h.note) { const n = el('span', 'note-chip', h.note); n.title = h.note; tr.children[3].prepend(n); }
+  tr.dataset.color = h.color;
   tr.classList.toggle('err', !!h.error);
   tr.classList.toggle('sel', h.id === hSel);
   tr.style.display = rowMatches(h) ? '' : 'none';
@@ -337,22 +355,21 @@ function addHistory(items) {
 function updateHInfo() {
   let shown = 0;
   for (const tr of hRows.values()) if (tr.style.display !== 'none') shown++;
-  $('hInfo').textContent = shown === hist.size ? `${hist.size} requests` : `${shown} of ${hist.size}`;
+  $('hInfo').textContent = shown === hist.size ? `${hist.size} request${hist.size === 1 ? '' : 's'}` : `${shown} of ${hist.size}`;
   $('hCount').textContent = hist.size || '';
-  $('hEmpty').classList.toggle('hidden', hist.size > 0);
+  $('hEmpty').classList.toggle('hidden', shown > 0);
+  emptyText();
   $('btnClear').disabled = !hist.size;
-  $('btnHToRepeater').disabled = hSel == null;
+  $('btnHToRepeater').disabled = hist.get(hSel)?.kind !== 'http';
+  renderNoteBar();
   $('btnCurl').disabled = hSel == null;
   $('btnHar').disabled = !shown;
 }
 
 function refilter() {
   for (const [id, tr] of hRows) tr.style.display = rowMatches(hist.get(id)) ? '' : 'none';
-  $('hFilterClear').classList.toggle('hidden', !$('hFilter').value);
   updateHInfo();
 }
-$('hFilter').oninput = refilter;
-$('hFilterClear').onclick = () => { $('hFilter').value = ''; refilter(); $('hFilter').focus(); };
 $('hHideStatic').onchange = refilter;
 for (const b of $('hStatus').querySelectorAll('button')) {
   b.onclick = () => {
@@ -388,6 +405,7 @@ async function loadDetail(id) {
     setView('hReq', d.request);
     setView('hRes', d.response);
     $('hReq').dataset.url = d.url;
+    for (const fn of onDetail) fn(d);
   } catch (e) { setView('hRes', `[${e.message}]`); }
 }
 
@@ -406,61 +424,6 @@ $('btnHar').onclick = async () => {
 $('btnHToRepeater').onclick = () => {
   const raw = $('hReq').dataset.raw;
   if (raw) toRepeater(raw, $('hReq').dataset.url);
-};
-
-// ---------- repeater ----------
-
-let rScheme = 'https:';
-function setScheme(v) {
-  rScheme = v === 'http:' ? 'http:' : 'https:';
-  $('rScheme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === rScheme));
-  updateRepeaterTarget();
-}
-for (const b of $('rScheme').querySelectorAll('button')) b.onclick = () => setScheme(b.dataset.v);
-
-function updateRepeaterTarget() {
-  const lines = $('rReq').value.split('\n');
-  const m = (lines[0] || '').trim().match(/^(\S+)\s+(\S+)/);
-  const host = lines.find((l) => /^host\s*:/i.test(l))?.split(':').slice(1).join(':').trim();
-  let target = '';
-  if (m) target = /^https?:\/\//i.test(m[2]) ? `${m[1]} ${m[2]}` : host ? `${m[1]} ${rScheme}//${host}${m[2]}` : '';
-  $('rTarget').textContent = target;
-}
-$('rReq').oninput = updateRepeaterTarget;
-
-function toRepeater(raw, url) {
-  $('rReq').value = raw;
-  try { setScheme(new URL(url).protocol); } catch { updateRepeaterTarget(); }
-  setView('rRes', '', 'Press Send to see the response.');
-  $('rInfo').textContent = '';
-  $('rStatus').classList.add('hidden');
-  showTab('repeater');
-  $('rReq').focus();
-}
-
-async function sendRepeater() {
-  $('rInfo').textContent = 'Sending…';
-  $('btnSend').disabled = true;
-  $('rStatus').classList.add('hidden');
-  try {
-    const r = await call('repeat', { raw: $('rReq').value, scheme: rScheme, follow: $('rFollow').checked });
-    setView('rRes', r.raw);
-    const code = r.raw.match(/^HTTP\/\S+\s+(\d{3})/m)?.[1];
-    if (code) {
-      $('rStatus').textContent = code;
-      $('rStatus').className = `pill s${code[0]}`;
-    }
-    $('rInfo').textContent = `${r.ms} ms · ${fmtSize(r.size) || '0 B'}`;
-  } catch (e) {
-    setView('rRes', `[error] ${cleanErr(e)}`);
-    $('rStatus').textContent = 'failed';
-    $('rStatus').className = 'pill e';
-    $('rInfo').textContent = '';
-  } finally { $('btnSend').disabled = false; }
-}
-$('btnSend').onclick = sendRepeater;
-$('btnRCurl').onclick = async () => {
-  try { copyText(await call('curlRaw', { raw: $('rReq').value, scheme: rScheme })); } catch (e) { toast(cleanErr(e), 'error'); }
 };
 
 // ---------- settings ----------
@@ -620,10 +583,10 @@ $('btnReveal').onclick = () => call('revealCA');
 
 // ---------- resizable panes ----------
 
-for (const split of document.querySelectorAll('.split')) {
+function wireSplit(split) {
   const gutter = [...split.children].find((c) => c.classList.contains('gutter'));
   const first = gutter?.previousElementSibling;
-  if (!first) continue;
+  if (!first) return;
   const horizontal = split.classList.contains('h');
   const key = `split:${split.dataset.split}`;
   const saved = Number(localStorage.getItem(key));
@@ -652,16 +615,17 @@ for (const split of document.querySelectorAll('.split')) {
   });
   gutter.addEventListener('dblclick', () => { first.style.flex = ''; localStorage.removeItem(key); });
 }
+document.querySelectorAll('.split').forEach(wireSplit);
 
 // ---------- keyboard ----------
 
-const TABS = ['intercept', 'history', 'repeater', 'settings'];
+const TABS = ['intercept', 'history', 'repeater', 'settings', 'sites', 'rules'];
 
 document.addEventListener('keydown', (e) => {
   const tab = activeTab();
   const mod = e.metaKey || e.ctrlKey;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if (mod && /^Digit[1-4]$/.test(e.code)) { e.preventDefault(); showTab(TABS[Number(e.code.slice(5)) - 1]); return; }
+  if (mod && /^Digit[1-9]$/.test(e.code)) { const t = TABS[Number(e.code.slice(5)) - 1]; if (t) { e.preventDefault(); showTab(t); } return; }
   if (mod && e.code === 'KeyF' && tab === 'intercept') { e.preventDefault(); forwardSel(); }
   else if (mod && e.code === 'KeyF' && tab === 'history') { e.preventDefault(); $('hFilter').focus(); $('hFilter').select(); }
   else if (mod && e.code === 'KeyD' && tab === 'intercept') { e.preventDefault(); dropSel(); }
@@ -671,17 +635,17 @@ document.addEventListener('keydown', (e) => {
   else if (tab === 'history' && !typing && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     e.preventDefault(); moveHistory(e.key === 'ArrowDown' ? 1 : -1);
   } else if (e.key === 'Escape' && document.activeElement === $('hFilter')) {
-    $('hFilter').value = ''; refilter(); $('hFilter').blur();
+    clearSearch(); $('hFilter').blur();
   }
 });
 
 // ---------- platform wording ----------
 
 if (!IS_MAC) {
-  for (const k of document.querySelectorAll('.toolbar kbd')) k.textContent = k.textContent.replace('⌘', 'Ctrl+').replace('↵', 'Enter');
+  for (const k of document.querySelectorAll('.toolbar kbd, .menu kbd')) k.textContent = k.textContent.replace('⌘', 'Ctrl+').replace('↵', 'Enter');
   $('btnReveal').textContent = 'Show in Explorer';
   $('caDesc').textContent = 'To see HTTPS content, StopMyReq needs its local certificate in your trusted root store. '
     + 'Windows will ask you to confirm. The kill switch works without it.';
 }
 
-init();
+window.addEventListener('DOMContentLoaded', init);

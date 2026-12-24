@@ -9,6 +9,10 @@ const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
+const { Tools } = require('./tools');
+const { migrateScope, cleanRules } = require('./scope');
+const { cleanRules: cleanReplaceRules } = require('./rules');
+const { trafficCommands } = require('./traffic');
 
 const isMac = process.platform === 'darwin';
 
@@ -26,20 +30,26 @@ const DEFAULTS = {
   capture: true,
   intercept: false,
   interceptResponses: false,
+  interceptMessages: false, // WebSocket messages
   kill: false,
-  scope: '',
+  scope: '',           // extra intercept filter (regex)
+  scopeRules: [],      // target scope, see scope.js
+  interceptInScope: false,
+  captureInScope: false,
+  replaceRules: [],    // match and replace, see rules.js
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
   mcp: false,          // MCP server for AI tools (Claude Code etc.)
   mcpPort: 8898,
   mcpWrite: true,      // let the AI change things, not only read
+  passiveChecks: true, // look for common problems in recorded responses
 };
 const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy, mcp;
+let win, tray, proxy, ca, sysProxy, mcp, traffic, tools;
 let mcpTokenFile;
 let S;
 let settingsFile;
@@ -48,9 +58,11 @@ let frozenCount = 0;
 
 function loadSettings() {
   let s;
-  try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), kill: false, intercept: false }; }
+  try { s = { ...DEFAULTS, ...migrateScope(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))), kill: false, intercept: false }; }
   catch { s = { ...DEFAULTS }; }
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
+  s.scopeRules = cleanRules(s.scopeRules);
+  s.replaceRules = cleanReplaceRules(s.replaceRules);
   return s;
 }
 
@@ -94,6 +106,7 @@ async function applySettings(patch) {
 
   if (S.kill !== prev.kill) {
     if (S.kill) {
+      tools.stopAll('The kill switch is on');
       // Close sockets first, pausing the network process can take a moment on Windows
       await proxy.applyKill();
       if (S.freezeOnKill) frozenCount = await freezeBrowsers(true, S.browsers);
@@ -109,10 +122,14 @@ async function applySettings(patch) {
   if (!S.intercept && prev.intercept) {
     for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' });
   }
+  if (!S.interceptMessages && prev.interceptMessages) {
+    for (const it of [...proxy.queue.values()]) if (it.stage === 'message') proxy.decide(it.id, { action: 'forward' });
+  }
   if (S.systemProxy !== prev.systemProxy) {
     if (S.systemProxy) await sysProxy.enable(proxy.port);
     else await sysProxy.restore();
   }
+  if (S.scopeRules !== prev.scopeRules) proxy.refreshHistory();
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
   if (S.mcp !== prev.mcp || S.mcpPort !== prev.mcpPort) await restartMcp();
   refreshUi();
@@ -196,6 +213,25 @@ function createWindow() {
   });
 }
 
+// Save dialog for the tool screens. Returns the path, or null if cancelled.
+async function saveFile({ title, name, ext, text }) {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title, defaultPath: `${name}-${stamp}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, text, { mode: 0o600 });
+  return filePath;
+}
+
+// Open dialog for a text file: { name, text }, or null if cancelled
+async function openFile({ title, max }) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { title, properties: ['openFile'] });
+  if (canceled || !filePaths[0]) return null;
+  if (fs.statSync(filePaths[0]).size > max) throw new Error(`The file is larger than ${Math.round(max / 1048576)} MB`);
+  return { name: path.basename(filePaths[0]), text: fs.readFileSync(filePaths[0], 'utf8') };
+}
+
 // ---------- IPC ----------
 
 async function handle(msg) {
@@ -215,7 +251,6 @@ async function handle(msg) {
     case 'forwardAll': for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' }); return;
     case 'dropAll': for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'drop' }); return;
     case 'detail': return proxy.detail(msg.id);
-    case 'repeat': return proxy.repeat(msg.raw, msg.scheme, msg.follow);
     case 'clearHistory': return proxy.clearHistory();
     case 'copy': clipboard.writeText(String(msg.text ?? '')); return true;
     case 'mcpInfo': return mcpInfo();
@@ -245,7 +280,10 @@ async function handle(msg) {
       const running = new Set((await networkPids()).map((p) => p.browser));
       return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
     }
-    default: throw new Error(`Unknown command: ${msg.cmd}`);
+    default:
+      if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
+      if (tools.has(msg.cmd)) return tools.handle(msg);
+      throw new Error(`Unknown command: ${msg.cmd}`);
   }
 }
 
@@ -257,6 +295,7 @@ async function cleanup() {
   try { await sysProxy.restore(); } catch {}
   proxy?.stop();
   mcp?.stop();
+  try { tools?.close(); } catch {}
 }
 
 app.on('second-instance', () => showWindow());
@@ -275,10 +314,18 @@ app.whenReady().then(async () => {
   ca = new CertAuthority(path.join(dir, 'ca'));
   proxy = new InterceptProxy({ ca, settings: S });
   proxy.caTrusted = await ca.isTrusted();
-  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear']) {
+  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear', 'messages']) {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
+  tools = new Tools({ dir, proxy, settings: S, version: app.getVersion(), send, saveFile, openFile });
+  traffic = trafficCommands({
+    proxy, settings: () => S, setSettings, version: app.getVersion(),
+    pickSave: async (o) => { const r = await dialog.showSaveDialog(win, o); return r.canceled ? '' : r.filePath; },
+    pickOpen: async (o) => { const r = await dialog.showOpenDialog(win, { ...o, properties: ['openFile'] }); return r.canceled ? '' : r.filePaths[0]; },
+    sections: tools.sections, // features that keep data in this process and want it in project files
+    beforeOpen: () => tools.projectOpening(),
+  });
 
   try {
     await proxy.start(S.port);
@@ -289,7 +336,7 @@ app.whenReady().then(async () => {
   }
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
-    proxy, status, version: app.getVersion(),
+    proxy, status, tools, version: app.getVersion(),
     setSettings: (patch) => setSettings(patch),
     allowWrite: () => !!S.mcpWrite,
   });
