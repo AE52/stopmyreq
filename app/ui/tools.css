@@ -1,0 +1,41 @@
+/* Tool screens. Colours and basic controls come from style.css. */
+
+nav { overflow-y: auto; min-height: 0; }
+nav button { flex: none; }
+select { height: 30px; padding: 0 8px; }
+select:focus { border-color: var(--accent); outline: none; }
+
+/* ---------- repeater ---------- */
+
+.tabstrip { display: flex; align-items: center; gap: 6px; padding: 8px 16px 0; flex: none; }
+.tabstrip-list { display: flex; gap: 4px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.tabstrip-list::-webkit-scrollbar { display: none; }
+.tabstrip > button { flex: none; }
+.rtab { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-2); color: var(--text-2); flex: none; max-width: 190px; cursor: default; font-size: 12px; }
+.rtab:hover { background: var(--panel); }
+.rtab.on { background: var(--panel-2); color: var(--text); border-color: var(--line-2); box-shadow: inset 0 -2px 0 var(--accent); }
+.rtab.busy .rtab-name { opacity: .55; }
+.rtab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rtab-x { height: 18px; width: 18px; padding: 0; justify-content: center; border: none; background: transparent; color: var(--text-3); flex: none; }
+.rtab-input { height: 20px; width: 120px; padding: 0 4px; font-size: 12px; }
+.stepper { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-2); padding: 2px; }
+.stepper button { height: 22px; width: 24px; padding: 0; justify-content: center; border: none; background: transparent; font-size: 15px; }
+.stepper span { min-width: 58px; text-align: center; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* ---------- compare ---------- */
+
+[data-split="compare"] > .split { flex: 0 0 34%; }
+.diff { flex: 1; min-height: 0; overflow: auto; user-select: text; }
+.drow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dcell { display: flex; min-width: 0; border-right: 1px solid var(--line); }
+.dcell:last-child { border-right: none; }
+.dcell pre { margin: 0; padding: 0 10px; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; min-width: 0; color: var(--text-2); }
+.dcell.del { background: rgba(240, 72, 72, .13); }
+.dcell.add { background: rgba(62, 207, 122, .12); }
+.dcell.del pre, .dcell.add pre { color: var(--text); }
+.dcell.none { background: rgba(255, 255, 255, .02); }
+.dnum { flex: none; width: 46px; padding: 0 8px 0 0; text-align: right; font: 11px/19.2px var(--mono); color: var(--text-3); user-select: none; }
+.diff mark { color: var(--text); border-radius: 3px; }
+.diff mark.del { background: rgba(240, 72, 72, .38); }
+.diff mark.add { background: rgba(62, 207, 122, .32); }
+.dnote { padding: 5px 12px; font-size: 12px; color: var(--text-3); background: var(--bg-2); border-bottom: 1px solid var(--line); }

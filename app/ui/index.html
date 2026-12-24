@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
   <title>StopMyReq</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tools.css">
 </head>
 <body>
   <aside class="sidebar">
@@ -142,12 +143,12 @@
           <div class="gutter"></div>
           <div class="split h inner" data-split="history-detail">
             <div class="pane">
-              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
+              <div class="pane-head"><span>Request</span><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button><button class="icon-btn" data-compare="hReq" title="Add to Compare">Compare</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
+              <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button><button class="icon-btn" data-compare="hRes" title="Add to Compare">Compare</button></div>
               <pre id="hRes" class="code view"></pre>
             </div>
           </div>
@@ -156,8 +157,10 @@
 
       <!-- Repeater -->
       <section id="repeater" class="tab">
+        <div class="tabstrip"><div id="rTabs" class="tabstrip-list"></div><button id="btnRNew" class="icon-btn" title="New tab">+ New</button></div>
         <div class="toolbar">
           <button id="btnSend" class="primary">Send <kbd>⌘↵</kbd></button>
+          <div class="stepper"><button id="btnRPrev" title="Previous send">‹</button><span id="rPos"></span><button id="btnRNext" title="Next send">›</button></div>
           <div class="segmented" id="rScheme">
             <button data-v="https:" class="on">HTTPS</button>
             <button data-v="http:">HTTP</button>
@@ -166,20 +169,17 @@
           <div class="toolbar-spacer"></div>
           <span id="rStatus" class="pill hidden"></span>
           <span id="rInfo" class="muted"></span>
+          <button id="btnRPair" title="Compare this response with the one before it">Compare with previous</button>
         </div>
         <div class="split h" data-split="repeater">
           <div class="pane">
-            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span><button id="btnRCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button></div>
-            <textarea id="rReq" class="code" spellcheck="false">GET / HTTP/1.1
-Host: example.com
-Accept: */*
-
-</textarea>
+            <div class="pane-head"><span>Request</span><span id="rTarget" class="muted ellipsis"></span><button id="btnRCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-compare="rReq" title="Add to Compare">Compare</button></div>
+            <textarea id="rReq" class="code" spellcheck="false"></textarea>
           </div>
           <div class="gutter"></div>
           <div class="pane">
-            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button></div>
-            <pre id="rRes" class="code view"><span class="placeholder">Press Send to see the response.</span></pre>
+            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button><button class="icon-btn" data-compare="rRes" title="Add to Compare">Compare</button></div>
+            <pre id="rRes" class="code view"></pre>
           </div>
         </div>
       </section>
@@ -272,5 +272,8 @@ Accept: */*
 
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
+  <script src="tools.js"></script>
+  <script src="repeater.js"></script>
+  <script src="compare.js"></script>
 </body>
 </html>

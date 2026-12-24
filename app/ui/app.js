@@ -118,7 +118,6 @@ async function init() {
   addHistory(snap.history);
   setView('hReq', '', 'Select a request above.');
   setView('hRes', '');
-  updateRepeaterTarget();
 }
 
 // ---------- top bar, sidebar, banners ----------
@@ -408,61 +407,6 @@ $('btnHToRepeater').onclick = () => {
   if (raw) toRepeater(raw, $('hReq').dataset.url);
 };
 
-// ---------- repeater ----------
-
-let rScheme = 'https:';
-function setScheme(v) {
-  rScheme = v === 'http:' ? 'http:' : 'https:';
-  $('rScheme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === rScheme));
-  updateRepeaterTarget();
-}
-for (const b of $('rScheme').querySelectorAll('button')) b.onclick = () => setScheme(b.dataset.v);
-
-function updateRepeaterTarget() {
-  const lines = $('rReq').value.split('\n');
-  const m = (lines[0] || '').trim().match(/^(\S+)\s+(\S+)/);
-  const host = lines.find((l) => /^host\s*:/i.test(l))?.split(':').slice(1).join(':').trim();
-  let target = '';
-  if (m) target = /^https?:\/\//i.test(m[2]) ? `${m[1]} ${m[2]}` : host ? `${m[1]} ${rScheme}//${host}${m[2]}` : '';
-  $('rTarget').textContent = target;
-}
-$('rReq').oninput = updateRepeaterTarget;
-
-function toRepeater(raw, url) {
-  $('rReq').value = raw;
-  try { setScheme(new URL(url).protocol); } catch { updateRepeaterTarget(); }
-  setView('rRes', '', 'Press Send to see the response.');
-  $('rInfo').textContent = '';
-  $('rStatus').classList.add('hidden');
-  showTab('repeater');
-  $('rReq').focus();
-}
-
-async function sendRepeater() {
-  $('rInfo').textContent = 'Sending…';
-  $('btnSend').disabled = true;
-  $('rStatus').classList.add('hidden');
-  try {
-    const r = await call('repeat', { raw: $('rReq').value, scheme: rScheme, follow: $('rFollow').checked });
-    setView('rRes', r.raw);
-    const code = r.raw.match(/^HTTP\/\S+\s+(\d{3})/m)?.[1];
-    if (code) {
-      $('rStatus').textContent = code;
-      $('rStatus').className = `pill s${code[0]}`;
-    }
-    $('rInfo').textContent = `${r.ms} ms · ${fmtSize(r.size) || '0 B'}`;
-  } catch (e) {
-    setView('rRes', `[error] ${cleanErr(e)}`);
-    $('rStatus').textContent = 'failed';
-    $('rStatus').className = 'pill e';
-    $('rInfo').textContent = '';
-  } finally { $('btnSend').disabled = false; }
-}
-$('btnSend').onclick = sendRepeater;
-$('btnRCurl').onclick = async () => {
-  try { copyText(await call('curlRaw', { raw: $('rReq').value, scheme: rScheme })); } catch (e) { toast(cleanErr(e), 'error'); }
-};
-
 // ---------- settings ----------
 
 const FIELDS = {
@@ -620,10 +564,10 @@ $('btnReveal').onclick = () => call('revealCA');
 
 // ---------- resizable panes ----------
 
-for (const split of document.querySelectorAll('.split')) {
+function wireSplit(split) {
   const gutter = [...split.children].find((c) => c.classList.contains('gutter'));
   const first = gutter?.previousElementSibling;
-  if (!first) continue;
+  if (!first) return;
   const horizontal = split.classList.contains('h');
   const key = `split:${split.dataset.split}`;
   const saved = Number(localStorage.getItem(key));
@@ -652,6 +596,7 @@ for (const split of document.querySelectorAll('.split')) {
   });
   gutter.addEventListener('dblclick', () => { first.style.flex = ''; localStorage.removeItem(key); });
 }
+document.querySelectorAll('.split').forEach(wireSplit);
 
 // ---------- keyboard ----------
 

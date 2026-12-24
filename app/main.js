@@ -9,6 +9,7 @@ const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
+const { Tools } = require('./tools');
 
 const isMac = process.platform === 'darwin';
 
@@ -39,7 +40,7 @@ const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy, mcp;
+let win, tray, proxy, ca, sysProxy, mcp, tools;
 let mcpTokenFile;
 let S;
 let settingsFile;
@@ -245,7 +246,9 @@ async function handle(msg) {
       const running = new Set((await networkPids()).map((p) => p.browser));
       return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
     }
-    default: throw new Error(`Unknown command: ${msg.cmd}`);
+    default:
+      if (tools.has(msg.cmd)) return tools.handle(msg);
+      throw new Error(`Unknown command: ${msg.cmd}`);
   }
 }
 
@@ -257,6 +260,7 @@ async function cleanup() {
   try { await sysProxy.restore(); } catch {}
   proxy?.stop();
   mcp?.stop();
+  try { tools?.close(); } catch {}
 }
 
 app.on('second-instance', () => showWindow());
@@ -287,6 +291,7 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
+  tools = new Tools({ dir, proxy });
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
     proxy, status, version: app.getVersion(),
