@@ -106,8 +106,8 @@ const moveRule = (by) => {
 $('btnRuUp').onclick = () => moveRule(-1);
 $('btnRuDown').onclick = () => moveRule(1);
 
-// Runs the test, and saves the rules when none has a mistake
-function checkRules(save = true) {
+// Runs the test, and saves changed rules when none has a mistake
+function checkRules(wait = 250) {
   clearTimeout(ruTimer);
   ruTimer = setTimeout(async () => {
     const run = ++ruRun;
@@ -122,11 +122,11 @@ function checkRules(save = true) {
     const bad = ruResult.errors.filter(Boolean).length;
     $('ruState').textContent = bad ? `Not saved: ${bad} rule${bad === 1 ? ' needs' : 's need'} fixing` : ruRules.length ? 'Saved' : '';
     const text = JSON.stringify(ruRules);
-    if (!save || bad || text === ruSaved) return;
+    if (bad || text === ruSaved) return;
     ruSaving = true;
     try { await call('replaceSet', { rules: JSON.parse(text) }); ruSaved = text; } catch (e) { toast(cleanErr(e), 'error'); }
     ruSaving = false;
-  }, save ? 250 : 0);
+  }, wait);
 }
 
 // ---------- test ----------
@@ -147,7 +147,7 @@ function fillSamples() {
   else if (list.some((h) => h.id === before)) box.value = before;
   else if (list.includes(picked)) box.value = picked.id;
 }
-$('ruSample').onchange = () => checkRules(false);
+$('ruSample').onchange = () => checkRules(0);
 
 function showSide(v) {
   ruSide = v;
@@ -232,12 +232,12 @@ onStatus.push((s) => {
   ruSaved = now;
   ruRules = JSON.parse(now);
   selectRule(Math.min(Math.max(ruSel, 0), ruRules.length - 1));
-  if (activeTab() === 'rules') checkRules(false);
+  if (activeTab() === 'rules') checkRules(0);
 });
 onTab.push((name) => {
   if (name !== 'rules') return;
   fillSamples();
   if (!ruRules.length || ruSel < 0) selectRule(ruRules.length ? 0 : -1);
-  checkRules(false);
+  checkRules(0);
 });
 })();

@@ -356,7 +356,7 @@ function addHistory(items) {
 function updateHInfo() {
   let shown = 0;
   for (const tr of hRows.values()) if (tr.style.display !== 'none') shown++;
-  $('hInfo').textContent = shown === hist.size ? `${hist.size} requests` : `${shown} of ${hist.size}`;
+  $('hInfo').textContent = shown === hist.size ? `${hist.size} request${hist.size === 1 ? '' : 's'}` : `${shown} of ${hist.size}`;
   $('hCount').textContent = hist.size || '';
   $('hEmpty').classList.toggle('hidden', shown > 0);
   emptyText();

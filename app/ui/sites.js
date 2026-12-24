@@ -172,7 +172,7 @@ function scopeView(v) {
   $('siTools').classList.toggle('hidden', v !== 'map');
   $('siInfo').classList.toggle('hidden', v !== 'map');
   $('siScope').classList.toggle('hidden', v !== 'scope');
-  if (v === 'map') loadSiteMap(); else checkScope(false);
+  if (v === 'map') loadSiteMap(); else checkScope(0);
 }
 for (const b of $('siView').querySelectorAll('button')) b.onclick = () => scopeView(b.dataset.v);
 
@@ -230,8 +230,8 @@ function renderScopeRules() {
 }
 
 let scCheck = 0;
-// Shows problems and saves the rules when they are fine
-function checkScope(save = true) {
+// Shows problems and saves changed rules when they are fine
+function checkScope(wait = 250) {
   clearTimeout(scTimer);
   scTimer = setTimeout(async () => {
     const run = ++scCheck;
@@ -245,24 +245,24 @@ function checkScope(save = true) {
     $('scState').className = `chip ${bad ? 'danger' : r.empty ? 'warn' : 'ok'}`;
     $('scTestResult').textContent = r.match ? 'In scope' : 'Not in scope';
     $('scTestResult').className = `chip ${r.match ? 'ok' : ''}${url ? '' : ' hidden'}`;
-    if (save && !bad && JSON.stringify(scRules) !== scSaved) {
+    if (!bad && JSON.stringify(scRules) !== scSaved) {
       const text = JSON.stringify(scRules);
       scSaving = true;
       try { await call('scopeSet', { rules: JSON.parse(text) }); scSaved = text; } catch (e) { toast(cleanErr(e), 'error'); }
       scSaving = false;
     }
-  }, save ? 250 : 0);
+  }, wait);
 }
 
 const addRule = (include) => {
   scRules.push({ enabled: true, include, mode: 'simple', protocol: 'any', host: '', path: '' });
   renderScopeRules();
-  checkScope(false);
+  checkScope(0);
   $('scRules').lastChild.querySelector('input[type=text]').focus();
 };
 $('btnScInclude').onclick = () => addRule(true);
 $('btnScExclude').onclick = () => addRule(false);
-$('scTest').oninput = () => checkScope(false);
+$('scTest').oninput = () => checkScope(0);
 $('scIntercept').onchange = (e) => set({ interceptInScope: e.target.checked });
 $('scCapture').onchange = (e) => set({ captureInScope: e.target.checked });
 
@@ -277,7 +277,7 @@ function scopeStatus(S) {
   scSaved = now;
   scRules = JSON.parse(now);
   renderScopeRules();
-  checkScope(false);
+  checkScope(0);
   if (activeTab() === 'sites') loadSiteMap();
 }
 

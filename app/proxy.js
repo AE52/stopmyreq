@@ -53,6 +53,13 @@ const serverName = (hostname) => (net.isIP(connectHost(hostname)) ? '' : hostnam
 const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0)
   + (e.origReq && e.origReq.body !== e.reqBody ? e.origReq.body?.length || 0 : 0) + (e.origRes?.body?.length || 0) + (e.messageBytes || 0);
 
+function withLength(headers, body) {
+  const at = headers.findIndex(([k]) => k.toLowerCase() === 'content-length');
+  const out = headers.filter(([k]) => k.toLowerCase() !== 'content-length');
+  out.splice(at < 0 ? out.length : at, 0, [at < 0 ? 'Content-Length' : headers[at][0], String(body.length)]);
+  return out;
+}
+
 function flatPairs(pairs) {
   const out = [];
   for (const [k, v] of pairs) out.push(k, v);
@@ -614,6 +621,7 @@ class InterceptProxy extends EventEmitter {
       if (this.S.kill) return req.socket.destroy();
     }
 
+    if (entry?.origReq && body?.length) this.patchHistory(entry, { reqHeaders: withLength(headers, body) });
     this.forward({ method, url: reqUrl, headers, body, head, req, target, entry, res, intercepted, scoped });
   }
 
@@ -730,12 +738,16 @@ class InterceptProxy extends EventEmitter {
 
     // Answers without a body keep the length the server gave
     const noBody = method === 'HEAD' || status === 204 || status === 304;
-    let h = headers.filter(([k]) => !HOP.has(k.toLowerCase()));
     if (body && resized && !noBody) {
-      h = h.filter(([k]) => k.toLowerCase() !== 'content-length');
-      h.push(['Content-Length', String(body.length)]);
+      headers = withLength(headers, body);
+      if (entry?.origRes) this.patchHistory(entry, { resHeaders: headers });
     }
-    try { res.writeHead(status, statusText, flatPairs(h)); } catch (e) {
+    const h = headers.filter(([k]) => !HOP.has(k.toLowerCase()));
+    try {
+      // Checked first: after writeHead has failed the response can't be used properly any more
+      for (const [k, v] of h) { http.validateHeaderName(k); http.validateHeaderValue(k, v); }
+      res.writeHead(status, statusText, flatPairs(h));
+    } catch (e) {
       if (entry) this.patchHistory(entry, { error: `Could not send the response: ${e.message}`, done: true });
       ur.destroy();
       res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });

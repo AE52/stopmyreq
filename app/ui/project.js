@@ -29,10 +29,10 @@ function ask(title, lines, yes) {
   $('askText').replaceChildren(...lines.filter(Boolean).map((t) => el('p', '', t)));
   $('askYes').textContent = yes;
   return new Promise((resolve) => {
-    box.returnValue = '';
-    box.onclose = () => resolve(box.returnValue === 'yes');
-    $('askYes').onclick = () => box.close('yes');
-    $('askNo').onclick = () => box.close('');
+    const done = (answer) => { resolve(answer); if (box.open) box.close(); };
+    box.onclose = () => done(false); // Escape
+    $('askYes').onclick = () => done(true);
+    $('askNo').onclick = () => done(false);
     box.showModal();
   });
 }

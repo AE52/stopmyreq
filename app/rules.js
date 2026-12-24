@@ -43,7 +43,7 @@ const headerLine = (line) => {
 function ruleError(rule) {
   const r = cleanRule(rule);
   if (r.mode === 'regex') {
-    try { new RegExp(r.find); } catch (e) { return e.message.replace(/^Invalid regular expression: /, ''); }
+    try { new RegExp(r.find); } catch (e) { return e.message.replace(/^Invalid regular expression: (\/.*\/\w*: )?/s, ''); }
   }
   if (r.find) return '';
   if (/-(url|body)$/.test(r.where)) return 'Enter the text to find.';

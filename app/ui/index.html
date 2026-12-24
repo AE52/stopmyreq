@@ -102,7 +102,7 @@
           <div class="toolbar-spacer"></div>
           <span class="muted">Also hold</span>
           <label class="check"><input type="checkbox" id="chkResponses"> Responses</label>
-          <label class="check"><input type="checkbox" id="chkMessages"> WebSocket messages</label>
+          <label class="check" title="WebSocket messages in both directions"><input type="checkbox" id="chkMessages"> WebSocket</label>
         </div>
 
         <div class="split h" data-split="intercept">
@@ -117,7 +117,7 @@
           </div>
           <div class="gutter"></div>
           <div class="pane">
-            <div class="pane-head"><span id="qTitle" class="muted">No request selected</span><span id="qEdited" class="chip hidden">edited</span></div>
+            <div class="pane-head"><span id="qTitle" class="muted ellipsis">No request selected</span><span id="qEdited" class="chip hidden">edited</span></div>
             <textarea id="qEditor" class="code" spellcheck="false" placeholder="Pick a request on the left. You can edit it before you forward it."></textarea>
           </div>
         </div>
@@ -155,14 +155,13 @@
         <div class="toolbar second">
           <div class="segmented" id="hStatus">
             <button data-s="" class="on">All</button>
-            <button data-s="1">1xx</button>
             <button data-s="2">2xx</button>
             <button data-s="3">3xx</button>
             <button data-s="4">4xx</button>
             <button data-s="5">5xx</button>
             <button data-s="err">Errors</button>
           </div>
-          <label class="check"><input type="checkbox" id="hHideStatic" checked> Hide static files</label>
+          <label class="check" title="Hide images, fonts, styles and scripts"><input type="checkbox" id="hHideStatic" checked> Hide static</label>
           <label class="check"><input type="checkbox" id="hFollow" checked> Auto-scroll</label>
           <div class="toolbar-spacer"></div>
           <button id="btnHToRepeater">Send to Repeater</button>
@@ -206,7 +205,7 @@
               <div id="wsSend" class="ws-send">
                 <select id="wsDir" aria-label="Where to send"><option value="out">To server</option><option value="in">To browser</option></select>
                 <select id="wsKind" aria-label="Kind of message"><option value="text">Text</option><option value="binary">Hex bytes</option></select>
-                <textarea id="wsInput" rows="1" placeholder="Write a message" aria-label="Message to send" spellcheck="false"></textarea>
+                <textarea id="wsInput" rows="1" placeholder="Message" aria-label="Message to send" spellcheck="false"></textarea>
                 <button id="btnWsSend" class="mini primary">Send</button>
               </div>
             </div>

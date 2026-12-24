@@ -53,7 +53,7 @@ function ruleError(rule) {
   }
   for (const k of ['host', 'path']) {
     try { new RegExp(k === 'host' ? `^(?:${r.host})$` : r.path); }
-    catch (e) { return `${k === 'host' ? 'Host' : 'Path'}: ${e.message.replace(/^Invalid regular expression: /, '')}`; }
+    catch (e) { return `${k === 'host' ? 'Host' : 'Path'}: ${e.message.replace(/^Invalid regular expression: (\/.*\/\w*: )?/s, '')}`; }
   }
   return '';
 }

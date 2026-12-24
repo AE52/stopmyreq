@@ -97,7 +97,7 @@ function startSearch(wait = 0) {
 }
 
 function searchError(text) {
-  searchState = text.replace(/^(SyntaxError: )?Invalid regular expression: /, '');
+  searchState = text.replace(/^(SyntaxError: )?Invalid regular expression: (\/.*\/\w*: )?/s, '');
   $('hFilter').classList.add('invalid');
   $('hFilter').title = searchState;
 }

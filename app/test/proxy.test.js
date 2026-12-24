@@ -205,6 +205,20 @@ test('HTTPS is decrypted for names and IP addresses', async () => {
   } finally { relay.close(); proxy.ca = old; proxy.caTrusted = settings.mitm = false; fs.rmSync(dir, { recursive: true }); }
 });
 
+test('a slow client still gets the end of a tunnel', async () => {
+  const size = 2e6;
+  await withServer(net.createServer((s) => { s.on('error', () => {}); s.end(Buffer.alloc(size, 97)); }), async (port) => {
+    const got = await new Promise((resolve) => {
+      const s = net.connect(proxy.port, '127.0.0.1', () => s.write(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: x\r\n\r\n`));
+      let n = 0;
+      s.on('data', (d) => { n += d.length; s.pause(); setTimeout(() => s.resume(), 20); });
+      s.on('close', () => resolve(n));
+      s.on('error', () => resolve(n));
+    });
+    assert.ok(got > size, `${got} of ${size} bytes`);
+  });
+});
+
 test('kill switch blocks requests and tunnels', async () => {
   settings.kill = true;
   try {
@@ -389,6 +403,9 @@ test('match and replace changes traffic and keeps the original', async () => {
     assert.match(d.request, /^POST \/to [^]*X-Rule: on[^]*horse/);
     assert.match(d.originalRequest, /^POST \/from [^]*cat/);
     assert.match(d.response, /^HTTP\/1.1 201 Created[^]*text\/html[^]*goodbye/);
+    const length = (text) => text.match(/^content-length: (\d+)$/im)?.[1];
+    assert.equal(length(d.response), String('goodbye /to'.length));
+    assert.equal(length(d.originalResponse), String('hello /to'.length));
     assert.match(d.originalResponse, /^HTTP\/1.1 200 OK[^]*text\/plain[^]*hello/);
     assert.equal(d.changes.length, 6);
     assert.ok(proxy.histSummary(e).edited);
