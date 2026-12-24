@@ -435,7 +435,7 @@ $('btnHToRepeater').onclick = () => {
 
 const FIELDS = {
   sSystemProxy: ['systemProxy', 'check'], sMitm: ['mitm', 'check'], sChromeOnly: ['chromeOnly', 'check'],
-  sFreeze: ['freezeOnKill', 'check'], sReconnect: ['reconnectOnStart', 'check'], sScope: ['scope', 'text'], sExclude: ['exclude', 'text'],
+  sFreeze: ['freezeOnKill', 'check'], sScope: ['scope', 'text'], sExclude: ['exclude', 'text'],
   sShortcut: ['killShortcut', 'text'], sLimit: ['historyLimit', 'num'], sPort: ['port', 'num'],
   sMcp: ['mcp', 'check'], sMcpWrite: ['mcpWrite', 'check'], sMcpPort: ['mcpPort', 'num'],
 };

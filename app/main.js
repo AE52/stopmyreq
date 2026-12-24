@@ -36,7 +36,6 @@ const DEFAULTS = {
   chromeOnly: true,    // only stop/capture the browsers below, other apps pass through untouched
   browsers: ['chrome', 'chromium'],
   freezeOnKill: true,  // also pause the browser's network process on kill
-  reconnectOnStart: false, // see reconnect.js
   capture: true,
   intercept: false,
   interceptResponses: false,
@@ -383,7 +382,6 @@ app.whenReady().then(async () => {
   setInterval(() => send(status()), 2000);
   setInterval(() => reconnect.check().catch(() => {}), 15000);
   reconnect.watch()
-    .then(() => { if (S.reconnectOnStart && reconnect.old.size) return reconnect.run(); })
     .catch((e) => console.warn('Reconnect:', e.message));
   if (process.env.SMR_SNAPSHOT) {
     win.webContents.once('did-finish-load', () => setTimeout(async () => {

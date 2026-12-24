@@ -1,5 +1,5 @@
 // Reconnect: the hint at the top and the button in Settings. See reconnect.js of the main process.
-const RECONNECT_COST = 'Downloads, uploads and calls in progress stop, and you may be signed out of some sites.';
+const RECONNECT_COST = 'Downloads, uploads and calls in progress stop. You are signed out of sites that keep you signed in only until the browser closes, and of every site in private windows.';
 
 let hintHidden = false; // until the next start
 let reconnecting = false;
@@ -20,17 +20,15 @@ function renderReconnect() {
     ? 'Firefox has no separate network process, so restart it instead.' : `${b.name} would lose its cookies and page storage, so restart it instead.`));
   const why = s.kill || st.frozen ? 'Release the kill switch first.' : !st.systemProxy ? 'Turn on the system proxy first.' : '';
   $('btnReconnect').disabled = reconnecting || !!why || !can.length;
-  $('rcText').textContent = [why || (can.length ? `Closes connections opened before StopMyReq, so they come back through it. Pages stay open. ${RECONNECT_COST} Private windows are signed out everywhere.` : ''), ...cant].filter(Boolean).join(' ');
+  $('rcText').textContent = [why || (can.length ? `Closes connections opened before StopMyReq, so they come back through it. Pages stay open. ${RECONNECT_COST}` : ''), ...cant].filter(Boolean).join(' ');
 }
 onStatus.push(renderReconnect);
 
 async function reconnectBrowsers() {
   if (reconnecting) return;
   // Said once, then the button works right away
-  if (!localStorage.getItem('reconnect:asked')) {
-    if (!await ask('Reconnect browsers?', [RECONNECT_COST], 'Reconnect')) return;
-    localStorage.setItem('reconnect:asked', '1');
-  }
+  // Asked every time: signing out can't be undone
+  if (!await ask('Reconnect browsers?', [RECONNECT_COST], 'Reconnect')) return;
   reconnecting = true;
   renderStatus(st);
   try {

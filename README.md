@@ -85,7 +85,7 @@ The server only listens on `127.0.0.1` and needs the token. It is off by default
 
 ## Known limits
 
-- Connections opened before the app started do not go through the proxy. The "pause network process" option stops those too.
+- Connections opened before the app started do not go through the proxy. **Settings → Browsers → Reconnect browsers** closes them in Chrome and other Chromium browsers, and pages stay open. It stops downloads, uploads and calls, and signs you out of sites that only keep you signed in until the browser closes. The "pause network process" option stops old connections without that.
 - If the browser skips the system proxy (`--proxy-server`, a proxy extension or a company policy), nothing reaches the app.
 - Firefox has its own certificate and proxy settings. **Settings → HTTPS certificate** lists the steps.
 - Firefox windows freeze while the kill switch pauses the network process, because Firefox has no separate one. They continue when you release it.
@@ -129,7 +129,7 @@ Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta
 - **Scripts:** istekleri ve yanıtları kendi yazdığın JavaScript ile değiştirebilirsin. Betikler sen açana kadar kapalıdır; ağa ve dosyalara erişemez.
 - HTTPS içeriğini görmek için **Settings → Trust certificate**. Firefox için gereken ek adımlar da orada yazıyor.
 - **Claude Code / MCP:** **Settings → AI (MCP)** bölümünden MCP sunucusunu aç, **Copy command** ile kopyaladığın `claude mcp add ...` komutunu terminalde çalıştır. Sonra Claude'a "hata veren istekleri listele" ya da "kill switch'i aç" gibi şeyler sorabilirsin. Sunucu sadece bu bilgisayardan ve token ile erişilebilir, varsayılan olarak kapalıdır. Yapay zeka kaydedilen her şeyi (cookie ve token'lar dahil) görebilir.
-- Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur.
+- Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur. Chromium tarayıcılarda **Reconnect browsers** düğmesi bu bağlantıları kapatıp proxy üzerinden yeniden kurdurur, ama bazı sitelerdeki oturumların kapanır.
 
 ## License
 
