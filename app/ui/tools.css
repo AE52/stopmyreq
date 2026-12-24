@@ -146,3 +146,25 @@ td.hit { color: var(--green); font-weight: 600; }
 .kbar { height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
 .kbar i { display: block; height: 100%; background: var(--text-3); }
 .kneed-row.ok .kbar i { background: var(--green); }
+
+/* ---------- active checks ---------- */
+
+.tools { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.aoff { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.aoff .card { max-width: 560px; }
+.aoff ul { padding-left: 18px; }
+th.c-check { width: 34px; } th.c-risk { width: 34%; }
+#aBody input, #aAll { height: auto; margin: 0; accent-color: var(--accent); vertical-align: middle; }
+td.risk { color: var(--yellow); }
+[data-split="active"] > .table-pane { flex: 1 1 56%; }
+[data-split="active"] > .pane:last-child { flex: 1 1 44%; }
+.achecks { display: flex; flex-direction: column; gap: 7px; }
+.achecks label.check { align-items: flex-start; white-space: normal; color: var(--text); }
+.achecks input { margin-top: 3px; }
+.achecks small { display: block; margin: 0; }
+.ahosts { display: flex; flex-wrap: wrap; gap: 6px; }
+.askipped { font-size: 12px; color: var(--text-3); max-height: 110px; overflow: auto; }
+.modal-back { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; }
+.modal { width: 440px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+.modal h3 { margin: 0; font-size: 15px; }
+.modal label.check { white-space: normal; color: var(--text); }

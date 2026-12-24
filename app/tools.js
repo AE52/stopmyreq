@@ -9,6 +9,7 @@ const { Gate } = require('./send');
 const { Runner, listSteps } = require('./runner');
 const { TokenCollector } = require('./tokens');
 const { analyse } = require('./randomness');
+const { ActiveChecks } = require('./active');
 
 // Without the scope module nothing is in scope, so nothing that needs it can run
 let Scope = null;
@@ -36,6 +37,9 @@ class Tools {
 
     const tokens = this.tokens = new TokenCollector({ gate });
     tokens.on('change', (data) => ctx.send?.({ type: 'tokens', data }));
+
+    const active = this.active = new ActiveChecks({ gate, store: findings, lookup: (id) => proxy.history.get(id), entries: () => proxy.history.values() });
+    active.on('change', (data) => ctx.send?.({ type: 'active', data }));
 
     this.cmds = {
       rtState: () => repeater.state(),
@@ -73,6 +77,14 @@ class Tools {
       tokenStop: () => tokens.stop(),
       tokenList: () => tokens.tokens,
       tokenTest: (m) => analyse(m.list ?? tokens.tokens),
+      activeState: () => active.state(),
+      activeEnable: (m) => active.setEnabled(m.on === true),
+      activeConfirm: (m) => active.confirm(m.host, m.allowed),
+      activeTargets: () => active.targets(),
+      activeStart: (m) => active.start(m.opts),
+      activePause: () => active.pause(),
+      activeResume: () => active.resume(),
+      activeStop: () => active.stop(),
     };
   }
 
@@ -88,6 +100,7 @@ class Tools {
   stopAll(reason) {
     this.runner.stop(reason);
     this.tokens.stop(reason);
+    this.active.stop(reason);
   }
 
   has(cmd) { return Object.hasOwn(this.cmds, cmd); }

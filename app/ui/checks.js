@@ -3,8 +3,10 @@ addScreen({
   id: 'checks', label: 'Checks', badge: 'fCount',
   icon: '<path d="M12 3l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   html: `
-    <div class="view" id="fView">
-      <div class="toolbar">
+    <div class="toolbar">
+      <div class="segmented" id="fWhich"><button data-v="findings" class="on">Findings</button><button data-v="active">Active checks</button></div>
+      <div class="tools" id="fTools">
+        <div class="sep"></div>
         <div class="segmented" id="fSeverity">
           <button data-v="" class="on">All</button><button data-v="high">High</button><button data-v="medium">Medium</button><button data-v="low">Low</button><button data-v="info">Info</button>
         </div>
@@ -16,6 +18,9 @@ addScreen({
         <button id="fJson">Export JSON</button>
         <button id="fClear" class="danger-ghost">Clear</button>
       </div>
+      <div class="tools hidden" id="aTools"></div>
+    </div>
+    <div class="view" id="fView">
       <div class="split h" data-split="checks">
         <div class="pane">
           <div id="fList" class="flist"></div>
@@ -24,13 +29,19 @@ addScreen({
         <div class="gutter"></div>
         <div class="pane"><div id="fDetail" class="fdetail"></div></div>
       </div>
-    </div>`,
+    </div>
+    <div class="view hidden" id="aView"></div>`,
 });
 
 let findings = { items: [], dropped: 0, checked: 0, skipped: 0 };
 let fSel = null;
 let fShown = [];
 const fSeverity = segmented('fSeverity', () => renderFindings());
+const fWhich = segmented('fWhich', (v) => {
+  for (const id of ['fTools', 'fView']) $(id).classList.toggle('hidden', v !== 'findings');
+  for (const id of ['aTools', 'aView']) $(id).classList.toggle('hidden', v !== 'active');
+  if (v === 'active') loadTargets();
+});
 const SEV = ['high', 'medium', 'low', 'info'];
 
 async function loadFindings() {
