@@ -106,6 +106,25 @@ test('an early answer to a big upload gets through', async () => {
   });
 });
 
+test('a request the client gives up on is cancelled at the server too', async () => {
+  for (const early of [false, true]) {
+    let gone;
+    const closed = new Promise((r) => { gone = r; });
+    await withServer((req, res) => { res.on('close', gone); if (early) res.write('part'); }, async (port) => {
+      const req = http.request({ host: '127.0.0.1', port: proxy.port, path: `http://127.0.0.1:${port}/slow`, headers: { host: `127.0.0.1:${port}` } });
+      req.on('error', () => {});
+      if (early) req.on('response', (r) => r.on('data', () => req.destroy())); else setTimeout(() => req.destroy(), 60);
+      req.end();
+      await closed;
+      await tick();
+      const e = [...proxy.history.values()].pop();
+      assert.ok(e.done);
+      assert.equal(e.error, 'Closed by the browser');
+      assert.equal(e.resBody?.toString() || '', early ? 'part' : '');
+    });
+  }
+});
+
 test('kill switch blocks requests and tunnels', async () => {
   settings.kill = true;
   try {

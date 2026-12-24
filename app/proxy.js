@@ -306,11 +306,17 @@ class InterceptProxy extends EventEmitter {
     }
     up.target = target;
     this.upstreams.add(up);
+    // The browser went away (or the kill switch closed it): stop the request to the server too
+    res.on('close', () => {
+      if (res.writableFinished) return;
+      if (entry && !entry.done) this.patchHistory(entry, { error: this.S.kill && target ? 'KILL SWITCH' : 'Closed by the browser', done: true });
+      up.destroy();
+    });
     const t0 = Date.now();
     let answered = false;
     up.on('error', (e) => {
       this.upstreams.delete(up);
-      if (answered) return; // early answer, the rest of the upload is not wanted
+      if (answered || res.destroyed) return; // early answer (the rest of the upload is not wanted) or nobody is waiting
       if (entry) this.patchHistory(entry, { error: e.message, done: true });
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`StopMyReq: ${e.message}`); }
       else res.destroy();
@@ -367,8 +373,10 @@ class InterceptProxy extends EventEmitter {
       ur.on('end', () => {
         if (entry) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size, done: true });
       });
-      ur.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
-      res.on('close', () => { if (!ur.complete) ur.destroy(); });
+      ur.on('error', (e) => { if (entry && !entry.done) this.patchHistory(entry, { error: e.message, done: true }); res.destroy(); });
+      res.on('close', () => { // keep what came through before the browser closed it
+        if (entry && !ur.complete) this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size });
+      });
     });
     if (body) return up.end(body);
     const tee = entry && new Tee(req);
