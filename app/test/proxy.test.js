@@ -125,6 +125,26 @@ test('a request the client gives up on is cancelled at the server too', async ()
   }
 });
 
+test('a request on a stale keep-alive connection is sent again', async () => {
+  let hits = 0;
+  const srv = net.createServer((s) => {
+    let n = 0;
+    s.on('error', () => {});
+    s.on('data', () => {
+      hits++;
+      if (n++) return s.resetAndDestroy();
+      s.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+    });
+  });
+  await withServer(srv, async (port) => {
+    const get = () => rawVia(port, `GET http://127.0.0.1:${port}/k HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+    assert.match(await get(), /200 OK/);
+    await tick(50);
+    assert.match(await get(), /200 OK/);
+    assert.equal(hits, 3);
+  });
+});
+
 test('kill switch blocks requests and tunnels', async () => {
   settings.kill = true;
   try {

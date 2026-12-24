@@ -280,7 +280,8 @@ class InterceptProxy extends EventEmitter {
   }
 
   // body: Buffer, or null to stream it from req
-  forward({ method, url, headers, body, req, target, entry, res, intercepted }) {
+  forward(ctx) {
+    const { method, url, headers, body, req, target, entry, res, intercepted } = ctx;
     let u;
     try { u = new URL(url); } catch (e) {
       res.writeHead(400); return res.end(e.message);
@@ -296,7 +297,7 @@ class InterceptProxy extends EventEmitter {
       up = mod.request({
         protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search,
         method, headers: hdrs, servername: u.hostname,
-        agent: body ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
+        agent: body && !ctx.retried ? agents[u.protocol] : false, // a streamed body can't be sent twice, so don't risk an old connection
       });
     } catch (e) { // e.g. an edited header with characters that are not allowed
       if (entry) this.patchHistory(entry, { error: e.message, done: true });
@@ -317,6 +318,10 @@ class InterceptProxy extends EventEmitter {
     up.on('error', (e) => {
       this.upstreams.delete(up);
       if (answered || res.destroyed) return; // early answer (the rest of the upload is not wanted) or nobody is waiting
+      // The server closed an idle connection just as we used it again: send it once more on a new one, as browsers do
+      if (body && up.reusedSocket && !ctx.retried && ['ECONNRESET', 'EPIPE'].includes(e.code) && !(target && this.S.kill)) {
+        return this.forward({ ...ctx, retried: true });
+      }
       if (entry) this.patchHistory(entry, { error: e.message, done: true });
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`StopMyReq: ${e.message}`); }
       else res.destroy();
