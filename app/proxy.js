@@ -196,9 +196,15 @@ class InterceptProxy extends EventEmitter {
     });
     up.target = target;
     this.upstreams.add(up);
-    up.on('close', () => { this.upstreams.delete(up); sock.destroy(); if (entry) this.patchHistory(entry, { done: true }); });
+    up.on('close', () => { this.upstreams.delete(up); this.finish(sock, target); if (entry) this.patchHistory(entry, { done: true }); });
     up.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); sock.destroy(); });
-    sock.on('close', () => up.destroy());
+    sock.on('close', () => this.finish(up, target));
+  }
+
+  // Close a socket after the data still on its way is written, or at once when the kill switch is on
+  finish(sock, target) {
+    if (target && this.S.kill) sock.destroy();
+    else sock.destroySoon();
   }
 
   // ---------- WebSocket ----------
