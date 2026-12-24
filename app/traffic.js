@@ -3,10 +3,20 @@ const { Scope, cleanRules, ruleError, ruleFromUrl, sameRule } = require('./scope
 const { buildSiteMap } = require('./sitemap');
 const R = require('./raw');
 const rules = require('./rules');
+const { searchHistory } = require('./search');
 
 // app: { proxy, settings(), setSettings(patch) }
 function trafficCommands({ proxy, settings, setSettings }) {
+  let searchRun = 0;
   return {
+    // Ids of requests that contain a text. ids: only look at these. A new full search stops the one before (null).
+    historySearch: ({ query, ids }) => {
+      const run = ids ? searchRun : ++searchRun;
+      const list = ids ? ids.map((i) => proxy.history.get(i)).filter(Boolean) : [...proxy.history.values()];
+      return searchHistory(list, query, () => run !== searchRun);
+    },
+    annotate: ({ id, note, color }) => proxy.annotate(id, { note, color }),
+
     siteMap: () => buildSiteMap([...proxy.history.values()].map((e) => proxy.histSummary(e)), proxy.scope),
 
     // Check rules that are being edited: errors per rule, how much of history they cover, optionally one URL

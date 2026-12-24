@@ -96,7 +96,9 @@ for (const b of document.querySelectorAll('[data-copy]')) {
 
 // ---------- events from main ----------
 
+let ready = false; // the other scripts are loaded
 window.smr.onEvent((m) => {
+  if (!ready) return; // the snapshot has it
   switch (m.type) {
     case 'status': return renderStatus(m);
     case 'queue-add': queue.set(m.data.id, m.data); return renderQueue();
@@ -114,6 +116,7 @@ window.smr.onEvent((m) => {
 });
 
 async function init() {
+  ready = true;
   const snap = await call('snapshot');
   for (const it of snap.queue) queue.set(it.id, it);
   renderStatus(snap.status);
@@ -288,13 +291,10 @@ $('btnQToRepeater').onclick = () => {
 // ---------- history ----------
 
 function rowMatches(h) {
-  if ($('hInScope').checked && !h.inScope) return false;
   if ($('hHideStatic').checked && STATIC_RE.test(h.path)) return false;
   if (hStatusFilter === 'err' && !h.error) return false;
   if (hStatusFilter && hStatusFilter !== 'err' && String(h.status ?? '')[0] !== hStatusFilter) return false;
-  const f = $('hFilter').value.trim().toLowerCase();
-  if (!f) return true;
-  return `${h.method} ${h.url} ${h.status ?? ''} ${h.mime} ${h.process}`.toLowerCase().includes(f);
+  return extraMatch(h); // search.js
 }
 
 function td(text, cls, title) {
@@ -320,6 +320,8 @@ function fillRow(tr, h) {
     td(h.mime, 'dim'), td(fmtSize(h.size), 'n'), td(h.ms != null ? `${h.ms} ms` : '', 'n'),
     td(new Date(h.ts).toLocaleTimeString([], { hour12: false }), 'dim'), td(h.process, 'dim'),
   );
+  if (h.note) { const n = el('span', 'note-chip', h.note); n.title = h.note; tr.children[3].prepend(n); }
+  tr.dataset.color = h.color;
   tr.classList.toggle('err', !!h.error);
   tr.classList.toggle('sel', h.id === hSel);
   tr.style.display = rowMatches(h) ? '' : 'none';
@@ -347,23 +349,20 @@ function updateHInfo() {
   for (const tr of hRows.values()) if (tr.style.display !== 'none') shown++;
   $('hInfo').textContent = shown === hist.size ? `${hist.size} requests` : `${shown} of ${hist.size}`;
   $('hCount').textContent = hist.size || '';
-  $('hEmpty').classList.toggle('hidden', hist.size > 0);
+  $('hEmpty').classList.toggle('hidden', shown > 0);
+  emptyText();
   $('btnClear').disabled = !hist.size;
   $('btnHToRepeater').disabled = hSel == null;
-  $('btnHScope').disabled = hSel == null || !!hist.get(hSel)?.inScope;
+  renderNoteBar();
   $('btnCurl').disabled = hSel == null;
   $('btnHar').disabled = !shown;
 }
 
 function refilter() {
   for (const [id, tr] of hRows) tr.style.display = rowMatches(hist.get(id)) ? '' : 'none';
-  $('hFilterClear').classList.toggle('hidden', !$('hFilter').value);
   updateHInfo();
 }
-$('hFilter').oninput = refilter;
-$('hFilterClear').onclick = () => { $('hFilter').value = ''; refilter(); $('hFilter').focus(); };
 $('hHideStatic').onchange = refilter;
-$('hInScope').onchange = refilter;
 for (const b of $('hStatus').querySelectorAll('button')) {
   b.onclick = () => {
     hStatusFilter = b.dataset.s;
@@ -682,7 +681,7 @@ document.addEventListener('keydown', (e) => {
   else if (tab === 'history' && !typing && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     e.preventDefault(); moveHistory(e.key === 'ArrowDown' ? 1 : -1);
   } else if (e.key === 'Escape' && document.activeElement === $('hFilter')) {
-    $('hFilter').value = ''; refilter(); $('hFilter').blur();
+    clearSearch(); $('hFilter').blur();
   }
 });
 
@@ -695,4 +694,4 @@ if (!IS_MAC) {
     + 'Windows will ask you to confirm. The kill switch works without it.';
 }
 
-init();
+window.addEventListener('DOMContentLoaded', init);

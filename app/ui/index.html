@@ -114,13 +114,36 @@
       <!-- History -->
       <section id="history" class="tab">
         <div class="toolbar">
-          <div class="search">
+          <div class="search grow">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-            <input id="hFilter" placeholder="Filter by URL, method, status or process">
-            <button id="hFilterClear" class="icon-btn hidden" title="Clear filter">×</button>
+            <input id="hFilter" placeholder="Search" spellcheck="false">
+            <button id="hFilterClear" class="icon-btn hidden" title="Clear search">×</button>
           </div>
+          <select id="hWhere" aria-label="Where to search" title="Where to search">
+            <option value="list">in the list</option>
+            <option value="headers">in headers</option>
+            <option value="bodies">in bodies</option>
+            <option value="all">everywhere</option>
+          </select>
+          <button id="hRegex" class="toggle mono" title="Regular expression" aria-pressed="false">.*</button>
+          <button id="hCase" class="toggle" title="Match case" aria-pressed="false">Aa</button>
+          <button id="btnFilters" class="toggle" aria-expanded="false">Filters <span id="hFilterCount" class="seg-count"></span></button>
+          <span id="hInfo" class="muted"></span>
+        </div>
+        <div id="hFilters" class="toolbar filters hidden">
+          <label>Method <select id="hMethod"></select></label>
+          <label>Type <select id="hType"></select></label>
+          <label>Size <input id="hMin" type="number" min="0" placeholder="min"> to <input id="hMax" type="number" min="0" placeholder="max"> KB</label>
+          <label>Colour <select id="hColor"></select></label>
+          <label class="check"><input type="checkbox" id="hInScope"> In scope</label>
+          <label class="check"><input type="checkbox" id="hNoted"> With a note</label>
+          <label class="check"><input type="checkbox" id="hChanged"> Changed</label>
+          <button id="btnFiltersReset" class="icon-btn">Reset</button>
+        </div>
+        <div class="toolbar second">
           <div class="segmented" id="hStatus">
             <button data-s="" class="on">All</button>
+            <button data-s="1">1xx</button>
             <button data-s="2">2xx</button>
             <button data-s="3">3xx</button>
             <button data-s="4">4xx</button>
@@ -128,11 +151,8 @@
             <button data-s="err">Errors</button>
           </div>
           <label class="check"><input type="checkbox" id="hHideStatic" checked> Hide static files</label>
-          <label class="check"><input type="checkbox" id="hInScope"> In scope only</label>
           <label class="check"><input type="checkbox" id="hFollow" checked> Auto-scroll</label>
           <div class="toolbar-spacer"></div>
-          <span id="hInfo" class="muted"></span>
-          <button id="btnHScope" title="Add the host of the selected request to the scope">Add to scope</button>
           <button id="btnHToRepeater">Send to Repeater</button>
           <button id="btnHar" title="Save the requests in the list as a HAR file">Export HAR</button>
           <button id="btnClear" class="danger-ghost">Clear</button>
@@ -146,11 +166,18 @@
             </table>
             <div id="hEmpty" class="empty">
               <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-              <h4>No requests yet</h4>
-              <p>Use your browser as usual. Requests will show up here.</p>
+              <h4 id="hEmptyTitle"></h4>
+              <p id="hEmptyText"></p>
             </div>
           </div>
           <div class="gutter"></div>
+          <div class="split v inner">
+          <div id="hBar" class="note-bar hidden">
+            <span id="hBarId" class="muted"></span>
+            <div id="hColors" class="swatches" role="group" aria-label="Colour"></div>
+            <input id="hNote" class="grow" placeholder="Add a note" aria-label="Note" spellcheck="false">
+            <button id="btnHScope" class="mini" title="Add the host of this request to the scope">Add to scope</button>
+          </div>
           <div class="split h inner" data-split="history-detail">
             <div class="pane">
               <div class="pane-head"><span>Request</span><div class="segmented mini hidden" id="hReqVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
@@ -161,6 +188,7 @@
               <div class="pane-head"><span>Response</span><div class="segmented mini hidden" id="hResVer"><button data-v="now" class="on">Changed</button><button data-v="orig">Original</button></div><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
               <pre id="hRes" class="code view"></pre>
             </div>
+          </div>
           </div>
         </div>
       </section>
@@ -407,6 +435,7 @@ Accept: */*
 
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
+  <script src="search.js"></script>
   <script src="sites.js"></script>
   <script src="rules.js"></script>
 </body>

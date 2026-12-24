@@ -1,6 +1,5 @@
 // Match and replace rules, their live test, and the original version in history.
-/* global $, call, el, st, hist, toast, cleanErr, setView, onStatus, onTab, onDetail, activeTab, switchBox */
-
+(() => {
 let ruRules = [];
 let ruSaved = '[]';
 let ruSaving = false;
@@ -240,3 +239,4 @@ onTab.push((name) => {
   if (!ruRules.length || ruSel < 0) selectRule(ruRules.length ? 0 : -1);
   checkRules(false);
 });
+})();

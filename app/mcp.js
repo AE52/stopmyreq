@@ -78,7 +78,8 @@ function buildTools(app) {
           if (f && !`${h.method} ${h.url} ${h.status ?? ''} ${h.mime} ${h.process}`.toLowerCase().includes(f)) continue;
           out.push({ id: h.id, time: new Date(h.ts).toISOString(), method: h.kind === 'ws' ? 'WS' : h.method, url: h.url,
             status: h.status, error: h.error || undefined, type: h.mime || undefined, size: h.size || undefined,
-            ms: h.ms, process: h.process || undefined, edited: h.edited || undefined });
+            ms: h.ms, process: h.process || undefined, edited: h.edited || undefined,
+            note: h.note || undefined });
         }
         const limit = Math.min(500, a.limit || 50);
         return { total: out.length, requests: out.slice(-limit) };

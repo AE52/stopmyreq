@@ -61,6 +61,7 @@ function harEntry(e) {
     cache: {}, timings: { send: 0, wait: e.ms || 0, receive: 0 },
   };
   const notes = [];
+  if (e.note) notes.push(e.note);
   if (e.error) notes.push(e.error);
   if (e.kind !== 'http') notes.push(e.kind);
   if (e.resTruncated || e.reqTruncated) notes.push('body cut at 2 MB');

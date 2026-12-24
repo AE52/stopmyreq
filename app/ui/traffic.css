@@ -77,3 +77,32 @@ label.sw input { position: absolute; opacity: 0; pointer-events: none; }
 .d-add { background: rgba(62, 207, 122, .15); color: #a9efc6; }
 .segmented.mini { padding: 1px; }
 .segmented.mini button { height: 19px; padding: 0 7px; font-size: 11px; }
+
+/* ---------- history search, notes, colours ---------- */
+
+.toolbar.second { padding-top: 0; }
+.toolbar.filters { padding-top: 0; gap: 8px 14px; color: var(--text-2); font-size: 12px; }
+.toolbar.filters label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.toolbar.filters select, .toolbar.filters input[type=number] { height: 26px; font-size: 12px; }
+.toolbar.filters input[type=number] { width: 66px; padding: 0 6px; }
+.search.grow input { width: 100%; }
+button.toggle { padding: 0 9px; color: var(--text-2); }
+button.toggle[aria-pressed=true], button.toggle.active, button.toggle[aria-expanded=true] { color: var(--accent-2); border-color: rgba(255, 122, 47, .5); background: var(--accent-bg); }
+
+.note-bar { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; flex: none; }
+.note-bar input { height: 26px; font-size: 12px; }
+.swatches { display: flex; gap: 2px; }
+button.swatch { width: 20px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: transparent; justify-content: center; }
+button.swatch::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--c); }
+button.swatch[data-color=""]::before { background: transparent; border: 1.5px solid var(--text-3); }
+button.swatch.on { border-color: var(--text-2); }
+[data-color=red] { --c: #f04848; } [data-color=orange] { --c: #ff8a3d; } [data-color=yellow] { --c: #f2c53d; }
+[data-color=green] { --c: #3ecf7a; } [data-color=blue] { --c: #5aa9ff; } [data-color=purple] { --c: #b48cff; }
+tr[data-color]:not([data-color=""]) td { background: color-mix(in srgb, var(--c) 13%, transparent); }
+tr[data-color]:not([data-color=""]) td:first-child { box-shadow: inset 3px 0 0 var(--c); color: var(--text); }
+.note-chip { display: inline-block; max-width: 45%; margin-right: 7px; padding: 0 6px; border-radius: 4px; background: rgba(245, 184, 61, .16); color: #f7cd72; font: 11px/17px -apple-system, "Segoe UI", sans-serif; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+
+@media (max-width: 1240px) {
+  #hList th:nth-child(8), #hList td:nth-child(8), #hList th:nth-child(10), #hList td:nth-child(10) { display: none; }
+  #hList th.c-mime { width: 104px; } #hList th.c-n { width: 66px; } #hList th.c-t { width: 70px; }
+}

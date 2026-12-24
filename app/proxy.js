@@ -12,6 +12,7 @@ const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
   'te', 'trailer', 'upgrade']);
+const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 const MAX_STORE = 2 * 1024 * 1024;       // per body
 const SMALL_BODY = 64 * 1024;            // uploads up to this size are read before they are sent on
 const HISTORY_BYTES = 256 * 1024 * 1024;  // all stored bodies together
@@ -599,7 +600,8 @@ class InterceptProxy extends EventEmitter {
     try { const u = new URL(e.url); host = u.host; path = u.pathname + u.search; } catch {}
     const mime = (e.resHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '').split(';')[0];
     return { id: e.id, ts: e.ts, kind: e.kind, method: e.method, url: e.url, host, path, status: e.status,
-      mime, size: e.size, error: e.error, done: e.done, edited: !!(e.edited || e.origReq || e.origRes), process: e.process, ms: e.ms, inScope: this.scope.matches(e.url) };
+      mime, size: e.size, error: e.error, done: e.done, edited: !!(e.edited || e.origReq || e.origRes), process: e.process, ms: e.ms, inScope: this.scope.matches(e.url),
+      note: e.note || '', color: e.color || '' };
   }
 
   detail(id) {
@@ -634,6 +636,16 @@ class InterceptProxy extends EventEmitter {
   har(ids, version) {
     const list = (ids ? ids.map((i) => this.history.get(i)) : [...this.history.values()]).filter(Boolean);
     return X.toHar(list, version);
+  }
+
+  // Note and colour of a request, set by the user
+  annotate(id, { note, color }) {
+    const e = this.history.get(id);
+    if (!e) throw new Error('Entry not found');
+    const patch = {};
+    if (note !== undefined) patch.note = String(note).slice(0, 5000);
+    if (color !== undefined) patch.color = COLORS.includes(color) ? color : '';
+    this.patchHistory(e, patch);
   }
 
   clearHistory() {

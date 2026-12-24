@@ -1,6 +1,5 @@
 // Site map and scope rules.
-/* global $, call, el, set, st, hist, toast, cleanErr, copyText, showTab, selectHistory, activeTab, fmtSize, td */
-
+(() => {
 let siteMap = [];
 let siSel = null;            // key of the selected node
 const siOpen = new Set();    // keys of open nodes
@@ -285,3 +284,7 @@ function scopeStatus(S) {
 onStatus.push((s) => scopeStatus(s.settings));
 onTab.push((name) => { if (name === 'sites') loadSiteMap(); });
 window.smr.onEvent((m) => { if (m.type.startsWith('history')) siteMapSoon(); });
+
+// Used by the other files
+Object.assign(window, { switchBox });
+})();
