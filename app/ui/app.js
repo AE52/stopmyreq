@@ -111,6 +111,7 @@ window.smr.onEvent((m) => {
     case 'history-clear':
       hist.clear(); hRows.clear(); $('hBody').innerHTML = ''; hSel = null;
       setView('hReq', ''); setView('hRes', '');
+      for (const fn of onDetail) fn(null);
       return updateHInfo();
   }
 });
@@ -149,6 +150,7 @@ function renderStatus(s) {
   $('tglIntercept').checked = !!S.intercept;
   $('tglCapture').checked = !!S.capture;
   $('chkResponses').checked = !!S.interceptResponses;
+  $('chkMessages').checked = !!S.interceptMessages;
 
   $('hlProxy').className = `led ${s.listening ? 'on' : 'off'}`;
   $('hlPort').textContent = `:${s.port}`;
@@ -189,6 +191,7 @@ $('btnRelease').onclick = () => set({ kill: false });
 $('tglIntercept').onchange = (e) => set({ intercept: e.target.checked });
 $('tglCapture').onchange = (e) => set({ capture: e.target.checked });
 $('chkResponses').onchange = (e) => set({ interceptResponses: e.target.checked });
+$('chkMessages').onchange = (e) => set({ interceptMessages: e.target.checked });
 
 for (const b of document.querySelectorAll('nav button')) {
   b.onclick = () => showTab(b.dataset.tab);
@@ -217,6 +220,11 @@ function renderQueueEmpty() {
 }
 $('qEmptyBtn').onclick = () => set({ intercept: true });
 
+function stageText(it) {
+  if (it.stage === 'message') return it.dir === 'in' ? 'To browser' : 'To server';
+  return it.stage === 'response' ? `Response ${it.status}` : 'Request';
+}
+
 function renderQueue() {
   if (qSel == null || !queue.has(qSel)) qSel = queue.keys().next().value ?? null;
   const list = $('qList');
@@ -228,7 +236,7 @@ function renderQueue() {
     row.append(
       el('span', `m ${it.method}`, it.method),
       el('span', 'q-host', host || it.url),
-      el('span', `stage${isRes ? ' res' : ''}`, isRes ? `Response ${it.status}` : 'Request'),
+      el('span', `stage${isRes || it.dir === 'in' ? ' res' : ''}`, stageText(it)),
       el('span', 'q-path', path),
     );
     if (it.process) row.append(el('span', 'q-meta', it.process));
@@ -245,16 +253,17 @@ function renderQueue() {
   } else {
     ed.disabled = false;
     if (ed.dataset.id !== String(qSel)) { ed.value = edits.get(qSel) ?? cur.raw; ed.dataset.id = String(qSel); }
-    $('qTitle').textContent = `${cur.stage === 'response' ? 'Response' : 'Request'} #${cur.id} · ${cur.method} ${cur.url}`;
+    $('qTitle').textContent = `${cur.stage === 'message' ? `Message (${stageText(cur).toLowerCase()}${cur.binary ? ', hex bytes' : ''})` : cur.stage === 'response' ? 'Response' : 'Request'} #${cur.id} · ${cur.method} ${cur.url}`;
   }
   updateEditedChip();
-  for (const id of ['btnForward', 'btnDrop', 'btnQToRepeater']) $(id).disabled = !cur;
+  for (const id of ['btnForward', 'btnDrop']) $(id).disabled = !cur;
+  $('btnQToRepeater').disabled = cur?.stage !== 'request';
   for (const id of ['btnForwardAll', 'btnDropAll']) $(id).disabled = !queue.size;
 }
 
 function updateEditedChip() {
   const cur = queue.get(qSel);
-  $('qEdited').classList.toggle('hidden', !cur || $('qEditor').value === cur.raw);
+  $('qEdited').classList.toggle('hidden', !cur || $('qEditor').value === cur.raw.replace(/\r\n?/g, '\n'));
 }
 
 function selectQueue(id) {
@@ -274,7 +283,7 @@ async function forwardSel() {
   if (qSel == null) return;
   const it = queue.get(qSel);
   const raw = $('qEditor').value;
-  await call('forward', { id: qSel, raw: raw === it?.raw ? undefined : raw });
+  try { await call('forward', { id: qSel, raw: raw === it?.raw ? undefined : raw }); } catch (e) { toast(cleanErr(e), 'error'); }
 }
 async function dropSel() { if (qSel != null) await call('drop', { id: qSel }); }
 

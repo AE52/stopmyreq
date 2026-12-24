@@ -97,6 +97,10 @@ function buildTools(app) {
         entry(a.id);
         const d = proxy.detail(a.id);
         const max = a.max_chars || 20000;
+        if (d.kind === 'ws') {
+          const list = proxy.messages(a.id).items.slice(-100).map((m) => `${m.dir === 'out' ? '> ' : '< '}[${m.type}, ${m.size} bytes${m.state ? `, ${m.state}` : ''}] ${m.preview}`);
+          d.response += `\n--- last messages (> sent by the browser, < sent by the server) ---\n${list.join('\n') || '(none)'}`;
+        }
         return `# ${d.url}\n\n--- request ---\n${clip(d.request, max)}\n\n--- response ---\n${clip(d.response, max)}`;
       },
     },

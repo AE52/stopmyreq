@@ -90,7 +90,9 @@
           <div class="sep"></div>
           <button id="btnQToRepeater">Send to Repeater</button>
           <div class="toolbar-spacer"></div>
-          <label class="check"><input type="checkbox" id="chkResponses"> Intercept responses too</label>
+          <span class="muted">Also hold</span>
+          <label class="check"><input type="checkbox" id="chkResponses"> Responses</label>
+          <label class="check"><input type="checkbox" id="chkMessages"> WebSocket messages</label>
         </div>
 
         <div class="split h" data-split="intercept">
@@ -178,9 +180,30 @@
             <input id="hNote" class="grow" placeholder="Add a note" aria-label="Note" spellcheck="false">
             <button id="btnHScope" class="mini" title="Add the host of this request to the scope">Add to scope</button>
           </div>
-          <div class="split h inner" data-split="history-detail">
+          <div id="wsView" class="split h inner hidden" data-split="history-ws">
+            <div class="pane ws-list-pane">
+              <div class="pane-head"><span>Messages</span><span id="wsInfo" class="muted ellipsis"></span>
+                <button id="btnWsHandshake" class="icon-btn copy" title="Show the request and response that opened the connection">Handshake</button></div>
+              <div id="wsList" class="ws-list" tabindex="0" role="listbox" aria-label="Messages"></div>
+              <div id="wsEmpty" class="empty"><p>No messages yet.</p></div>
+            </div>
+            <div class="gutter"></div>
             <div class="pane">
-              <div class="pane-head"><span>Request</span><div class="segmented mini hidden" id="hReqVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
+              <div class="pane-head"><span id="wsTitle" class="ellipsis">Message</span>
+                <div class="segmented mini hidden" id="wsVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div>
+                <button class="icon-btn copy" data-copy="wsText">Copy</button></div>
+              <pre id="wsText" class="code view"></pre>
+              <div id="wsSend" class="ws-send">
+                <select id="wsDir" aria-label="Where to send"><option value="out">To server</option><option value="in">To browser</option></select>
+                <select id="wsKind" aria-label="Kind of message"><option value="text">Text</option><option value="binary">Hex bytes</option></select>
+                <textarea id="wsInput" rows="1" placeholder="Write a message" aria-label="Message to send" spellcheck="false"></textarea>
+                <button id="btnWsSend" class="mini primary">Send</button>
+              </div>
+            </div>
+          </div>
+          <div id="httpView" class="split h inner" data-split="history-detail">
+            <div class="pane">
+              <div class="pane-head"><span>Request</span><button id="btnWsBack" class="icon-btn hidden">Back to messages</button><div class="segmented mini hidden" id="hReqVer"><button data-v="now" class="on">Sent</button><button data-v="orig">Original</button></div><button id="btnCurl" class="icon-btn copy" title="Copy as a curl command">Copy as cURL</button><button class="icon-btn" data-copy="hReq" title="Copy">Copy</button></div>
               <pre id="hReq" class="code view"></pre>
             </div>
             <div class="gutter"></div>
@@ -438,5 +461,6 @@ Accept: */*
   <script src="search.js"></script>
   <script src="sites.js"></script>
   <script src="rules.js"></script>
+  <script src="ws.js"></script>
 </body>
 </html>

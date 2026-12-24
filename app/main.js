@@ -29,6 +29,7 @@ const DEFAULTS = {
   capture: true,
   intercept: false,
   interceptResponses: false,
+  interceptMessages: false, // WebSocket messages
   kill: false,
   scope: '',           // extra intercept filter (regex)
   scopeRules: [],      // target scope, see scope.js
@@ -117,6 +118,9 @@ async function applySettings(patch) {
   }
   if (!S.intercept && prev.intercept) {
     for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' });
+  }
+  if (!S.interceptMessages && prev.interceptMessages) {
+    for (const it of [...proxy.queue.values()]) if (it.stage === 'message') proxy.decide(it.id, { action: 'forward' });
   }
   if (S.systemProxy !== prev.systemProxy) {
     if (S.systemProxy) await sysProxy.enable(proxy.port);
@@ -287,7 +291,7 @@ app.whenReady().then(async () => {
   ca = new CertAuthority(path.join(dir, 'ca'));
   proxy = new InterceptProxy({ ca, settings: S });
   proxy.caTrusted = await ca.isTrusted();
-  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear']) {
+  for (const ev of ['queue-add', 'queue-remove', 'history', 'history-remove', 'history-clear', 'messages']) {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);

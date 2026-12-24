@@ -214,6 +214,7 @@ function versionSwitch(id, view, now, orig) {
   pick('now');
 }
 onDetail.push((d) => {
+  if (!d) { $('hReqVer').classList.add('hidden'); $('hResVer').classList.add('hidden'); return; }
   versionSwitch('hReqVer', 'hReq', d.request, d.originalRequest);
   versionSwitch('hResVer', 'hRes', d.response, d.originalResponse);
   const by = [...new Set(d.changes.map((c) => `Rule ${c.name || c.index + 1}${c.error ? `: ${c.error}` : ''}`))];

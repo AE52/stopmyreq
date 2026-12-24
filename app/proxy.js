@@ -8,6 +8,7 @@ const R = require('./raw');
 const X = require('./export');
 const { Scope } = require('./scope');
 const { Replacer, MAX_REPLACE_BODY } = require('./rules');
+const W = require('./ws');
 const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
@@ -15,6 +16,8 @@ const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-auth
 const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 const MAX_STORE = 2 * 1024 * 1024;       // per body
 const SMALL_BODY = 64 * 1024;            // uploads up to this size are read before they are sent on
+const MAX_MESSAGES = 5000;                // per WebSocket connection
+const MESSAGE_BYTES = 32 * 1024 * 1024;
 const HISTORY_BYTES = 256 * 1024 * 1024;  // all stored bodies together
 const agents = {
   'http:': new http.Agent({ keepAlive: true, maxSockets: 64 }),
@@ -48,7 +51,7 @@ const connectHost = (hostname) => hostname.replace(/^\[(.*)\]$/, '$1');
 const serverName = (hostname) => (net.isIP(connectHost(hostname)) ? '' : hostname);
 
 const bodyBytes = (e) => (e.reqBody?.length || 0) + (e.resBody?.length || 0)
-  + (e.origReq && e.origReq.body !== e.reqBody ? e.origReq.body?.length || 0 : 0) + (e.origRes?.body?.length || 0);
+  + (e.origReq && e.origReq.body !== e.reqBody ? e.origReq.body?.length || 0 : 0) + (e.origRes?.body?.length || 0) + (e.messageBytes || 0);
 
 function flatPairs(pairs) {
   const out = [];
@@ -86,6 +89,34 @@ function readUpTo(stream, max) {
   });
 }
 
+// What the client sends first in a tunnel. Empty if it waits for the server to speak.
+function firstBytes(sock) {
+  return new Promise((resolve) => {
+    const done = (data) => { clearTimeout(timer); sock.off('data', done).off('close', done).pause(); resolve(Buffer.isBuffer(data) ? data : Buffer.alloc(0)); };
+    const timer = setTimeout(done, 1500);
+    sock.on('data', done).on('close', done);
+  });
+}
+
+// Reads the head of an HTTP response from a raw socket: { raw, rest, status, statusText, headers }, null if it is not one
+function readHead(sock) {
+  return new Promise((resolve) => {
+    let buf = Buffer.alloc(0);
+    const done = (v) => { sock.off('data', onData).off('close', onClose).pause(); resolve(v); };
+    const onClose = () => done({ raw: buf, rest: Buffer.alloc(0) });
+    const onData = (c) => {
+      buf = Buffer.concat([buf, c]);
+      const i = buf.indexOf('\r\n\r\n');
+      if (i < 0) { if (buf.length > 64 * 1024) done({ raw: buf, rest: Buffer.alloc(0) }); return; }
+      const raw = buf.subarray(0, i + 4);
+      let head = {};
+      try { head = R.parseRawResponse(raw.toString('latin1')); } catch { /* passed on unread */ }
+      done({ ...head, raw, rest: buf.subarray(i + 4) });
+    };
+    sock.on('data', onData).on('close', onClose);
+  });
+}
+
 // Keeps the first 2 MB of a passing stream for history. head: chunks that were read before.
 class Tee {
   constructor(stream, head = []) {
@@ -104,6 +135,16 @@ class Tee {
   get truncated() { return this.size > MAX_STORE; }
 }
 
+// Row of the message list, with the start of the text
+function messageSummary(m) {
+  const start = m.data.subarray(0, 240);
+  let text = '';
+  if (m.type === 'close') text = m.data.length >= 2 ? `${m.data.readUInt16BE(0)} ${m.data.subarray(2).toString('utf8')}`.trim() : '';
+  else if (m.unread) text = '(could not be unpacked)';
+  else text = m.type === 'binary' ? W.toHex(start.subarray(0, 48)).replace('\n', ' ') : start.toString('utf8');
+  return { n: m.n, ts: m.ts, dir: m.dir, type: m.type, size: m.size, preview: text, truncated: m.truncated, packed: m.packed, frames: m.frames, state: m.state };
+}
+
 class InterceptProxy extends EventEmitter {
   constructor({ ca, settings }) {
     super();
@@ -115,6 +156,9 @@ class InterceptProxy extends EventEmitter {
     this.portProc = new Map();     // client port -> Promise<process info>
     this.clientSockets = new Set();
     this.upstreams = new Set();
+    this.authority = new Map();    // client port -> host:port it asked for with CONNECT
+    this.sockets = new Map();      // history id or symbol -> open WebSocket connection
+    this.wsDirty = new Map();      // history id -> changed messages
     this.seq = 0;
     this.histSeq = 0;
     this.histBytes = 0;
@@ -131,6 +175,12 @@ class InterceptProxy extends EventEmitter {
     this.server.on('connect', (req, sock, head) => this.onConnect(req, sock, head));
     this.server.on('upgrade', (req, sock, head) => this.onUpgrade(req, sock, head, 'http:'));
     this.server.on('clientError', (_e, sock) => sock.destroy());
+
+    // ws:// pages and some http ones come through a tunnel without TLS
+    this.plain = http.createServer();
+    this.plain.on('request', (req, res) => this.onRequest(req, res, 'http:', true));
+    this.plain.on('upgrade', (req, sock, head) => this.onUpgrade(req, sock, head, 'http:', true));
+    this.plain.on('clientError', (_e, sock) => sock.destroy());
 
     this.mitm = https.createServer({
       SNICallback: (name, cb) => { try { cb(null, this.ca.contextFor(name)); } catch (e) { cb(e); } },
@@ -157,7 +207,7 @@ class InterceptProxy extends EventEmitter {
     sock.proc = this.S.chromeOnly ? processForPort(port).catch(() => null) : Promise.resolve(null);
     this.portProc.set(port, sock.proc);
     this.clientSockets.add(sock);
-    sock.on('close', () => { this.clientSockets.delete(sock); this.portProc.delete(port); });
+    sock.on('close', () => { this.clientSockets.delete(sock); this.portProc.delete(port); this.authority.delete(port); });
     sock.on('error', () => {});
   }
 
@@ -208,6 +258,7 @@ class InterceptProxy extends EventEmitter {
       jobs.push(this.isTarget(s.remotePort).then(({ target }) => { if (target) s.destroy(); }));
     }
     for (const u of this.upstreams) if (u.target) u.destroy();
+    for (const c of this.sockets.values()) if (c.target) c.destroy();
     await Promise.all(jobs);
   }
 
@@ -227,22 +278,33 @@ class InterceptProxy extends EventEmitter {
       return;
     }
 
-    if (target && this.S.mitm && this.caTrusted && port !== 80) {
+    // Look inside: TLS is decrypted, plain HTTP is read as it is, anything else goes on as a blind tunnel
+    let open = false;
+    if (target && this.S.mitm && (this.caTrusted || port !== 443)) {
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (head?.length) sock.unshift(head);
-      if (!net.isIP(host)) return this.mitm.emit('connection', sock);
-      // Browsers send no server name for IP addresses, so the certificate has to be picked here
-      const secure = new tls.TLSSocket(sock, { isServer: true, secureContext: this.ca.contextFor(host), ALPNProtocols: ['http/1.1'] });
-      secure.on('error', () => sock.destroy());
-      this.mitm.emit('secureConnection', secure);
-      return;
+      open = true;
+      if (!head?.length) head = await firstBytes(sock);
+      if (sock.destroyed) return;
+      const tls1 = head[0] === 0x16;
+      const plain = /^[A-Z]{3,20} \S/.test(head.toString('latin1', 0, 40));
+      if ((tls1 && this.caTrusted) || plain) {
+        sock.unshift(head);
+        this.authority.set(sock.remotePort, req.url);
+        if (plain) { this.plain.emit('connection', sock); return sock.resume(); } // TLS reads the socket itself
+        if (!net.isIP(host)) return this.mitm.emit('connection', sock);
+        // Browsers send no server name for IP addresses, so the certificate has to be picked here
+        const secure = new tls.TLSSocket(sock, { isServer: true, secureContext: this.ca.contextFor(host), ALPNProtocols: ['http/1.1'] });
+        secure.on('error', () => sock.destroy());
+        this.mitm.emit('secureConnection', secure);
+        return;
+      }
     }
 
     // Blind tunnel (no MITM): only the host is visible
     const entry = target && this.records(url)
       ? this.addHistory({ method: 'CONNECT', url, kind: 'tunnel', proc }) : null;
     const up = net.connect(port, host, () => {
-      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (!open) sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head?.length) up.write(head);
       sock.pipe(up).pipe(sock);
       if (entry) this.patchHistory(entry, { status: 200, statusText: 'tunnel' });
@@ -260,44 +322,200 @@ class InterceptProxy extends EventEmitter {
     else sock.destroySoon();
   }
 
+  endEntry(entry, target) {
+    if (entry && !entry.done) this.patchHistory(entry, { done: true, ...(target && this.S.kill ? { error: 'KILL SWITCH' } : {}) });
+  }
+
   // ---------- WebSocket ----------
 
-  async onUpgrade(req, sock, head, scheme) {
+  async onUpgrade(req, sock, head, scheme, tunnel = false) {
+    sock.on('error', () => {});
     const { target, proc } = await this.isTarget(req.socket.remotePort);
-    const url = scheme === 'http:' ? req.url : `https://${req.headers.host}${req.url}`;
-    if (target && this.S.kill) return sock.destroy();
+    const url = scheme === 'http:' && !tunnel ? req.url : `${scheme}//${req.headers.host || this.authority.get(req.socket.remotePort)}${req.url}`;
     let u;
     try { u = new URL(url); } catch { return sock.destroy(); }
+    const isWs = /\bwebsocket\b/i.test(req.headers.upgrade || '');
+    const asWs = (s) => (isWs ? s.replace(/^http/, 'ws') : s);
+    if (target && this.S.kill) {
+      if (this.records(url)) this.addHistory({ method: req.method, url: asWs(url), kind: 'ws', proc, error: 'KILL SWITCH' }, true);
+      return sock.destroy();
+    }
+    if (sock.destroyed) return;
+
+    let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
     const entry = target && this.records(url)
-      ? this.addHistory({ method: req.method, url: url.replace(/^http/, 'ws'), kind: 'ws', proc,
-        reqHeaders: R.pairsFromRaw(req.rawHeaders) }) : null;
-    const port = Number(u.port) || (scheme === 'https:' ? 443 : 80);
-    const up = scheme === 'https:'
+      ? this.addHistory({ method: req.method, url: asWs(url), kind: 'ws', proc, reqHeaders: headers }) : null;
+    const scoped = this.scope.matches(url);
+    const ruled = target && this.replacer.request({ url, headers, body: null }, scoped);
+    if (ruled) {
+      this.keepOriginal(entry, 'origReq', { method: req.method, url: asWs(url), headers }, ruled.hits);
+      u = new URL(ruled.url);
+      headers = ruled.headers;
+      if (entry) this.patchHistory(entry, { url: asWs(ruled.url), reqHeaders: headers });
+    }
+
+    const secure = u.protocol === 'https:';
+    const port = Number(u.port) || (secure ? 443 : 80);
+    const up = secure
       ? tls.connect({ host: connectHost(u.hostname), port, servername: serverName(u.hostname), ALPNProtocols: ['http/1.1'] })
       : net.connect(port, connectHost(u.hostname));
     up.target = target;
     this.upstreams.add(up);
-    up.once(scheme === 'https:' ? 'secureConnect' : 'connect', () => {
-      const lines = [`${req.method} ${u.pathname}${u.search} HTTP/1.1`];
-      for (const [k, v] of R.pairsFromRaw(req.rawHeaders)) if (k.toLowerCase() !== 'proxy-connection') lines.push(`${k}: ${v}`);
-      up.write(lines.join('\r\n') + '\r\n\r\n');
-      if (head?.length) up.write(head);
-      up.pipe(sock).pipe(up);
-      if (entry) this.patchHistory(entry, { status: 101, statusText: 'websocket' });
+    let conn = null;
+    const t0 = Date.now();
+    up.on('error', (e) => {
+      if (entry) this.patchHistory(entry, { error: e.message, done: true });
+      if (entry?.status == null && !conn && !sock.destroyed) sock.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      else if (!conn) sock.destroy();
     });
-    up.on('close', () => { this.upstreams.delete(up); sock.destroy(); if (entry) this.patchHistory(entry, { done: true }); });
-    up.on('error', (e) => { if (entry) this.patchHistory(entry, { error: e.message, done: true }); sock.destroy(); });
-    sock.on('error', () => {});
-    sock.on('close', () => up.destroy());
+    up.on('close', () => {
+      this.upstreams.delete(up);
+      if (!conn) this.finish(sock, target); // else the connection closes the other side when it is ready
+      this.endEntry(entry, target);
+    });
+    sock.on('close', () => { if (!conn) this.finish(up, target); });
+
+    await new Promise((resolve) => { up.once(secure ? 'secureConnect' : 'connect', resolve); up.once('close', resolve); });
+    if (up.destroyed || sock.destroyed) return up.destroy();
+    up.write(Buffer.from([`${req.method} ${u.pathname}${u.search} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`)].join('\r\n') + '\r\n\r\n', 'latin1'));
+    if (!isWs) { // e.g. h2c: not read, the request may have a body the server waits for
+      if (head?.length) up.write(head);
+      sock.pipe(up);
+    }
+    const answer = await readHead(up);
+    if (sock.destroyed) return up.destroy();
+    let { raw } = answer;
+    let resHeaders = answer.headers || [];
+    if (entry && answer.status) this.patchHistory(entry, { status: answer.status, statusText: answer.statusText, resHeaders, ms: Date.now() - t0 });
+    const changed = target && answer.status && this.replacer.response({ status: answer.status, statusText: answer.statusText, headers: resHeaders, body: null }, scoped);
+    if (changed) {
+      this.keepOriginal(entry, 'origRes', { status: answer.status, statusText: answer.statusText, headers: resHeaders }, changed.hits);
+      resHeaders = changed.headers;
+      const first = answer.status === 101 ? `101 ${answer.statusText}` : `${changed.status} ${changed.statusText}`;
+      raw = Buffer.from([`HTTP/1.1 ${first}`, ...resHeaders.map(([k, v]) => `${k}: ${v}`)].join('\r\n') + '\r\n\r\n', 'latin1');
+      if (entry) this.patchHistory(entry, { resHeaders, ...(answer.status === 101 ? {} : { status: changed.status, statusText: changed.statusText }) });
+    }
+    sock.write(raw);
+
+    if (isWs && answer.status === 101 && target) {
+      conn = this.openSocket({ url, client: sock, server: up, headers: answer.headers, target, entry, proc });
+      conn.start(head, answer.rest);
+      return;
+    }
+    // Refused, or not a WebSocket: pass the rest on
+    const tee = entry && new Tee(up, answer.rest.length ? [answer.rest] : []);
+    if (entry) up.on('close', () => this.patchHistory(entry, { resBody: tee.body, resTruncated: tee.truncated, size: tee.size }));
+    if (answer.rest.length) sock.write(answer.rest);
+    up.pipe(sock);
+    if (isWs) { if (head?.length) up.write(head); sock.pipe(up); }
+  }
+
+  // Record and hold the messages of an accepted WebSocket
+  openSocket({ url, client, server, headers, target, entry, proc }) {
+    const key = entry?.id ?? Symbol('ws');
+    const queued = new Map(); // message -> queue id
+    if (entry) Object.assign(entry, { messages: [], messageBytes: 0, messageSeq: 0 });
+    const conn = new W.WsConnection({ client, server, headers, hooks: {
+      shouldHold: () => !!(this.S.intercept && this.S.interceptMessages && !this.S.kill && this.intercepts(url)),
+      ask: async (dir, m) => {
+        const binary = m.opcode !== W.TEXT || !m.data || R.bufToText(m.data) == null;
+        const big = !m.data || (binary && m.data.length > 1024 * 1024);
+        const raw = big ? R.BINARY_PLACEHOLDER : binary ? W.toHex(m.data) : R.bufToText(m.data);
+        const read = (d) => {
+          const text = d.raw == null || big ? null : R.editedText(d.raw, raw);
+          return text == null ? null : binary ? W.fromHex(text) : Buffer.from(text, 'utf8');
+        };
+        const d = await this.enqueue({ stage: 'message', method: 'WS', url: url.replace(/^http/, 'ws'), raw, proc, entry, dir, binary,
+          check: (x) => { if (x.action === 'forward') read(x); }, onId: (id) => queued.set(m, id) });
+        queued.delete(m);
+        return { action: d.action, opcode: m.opcode, data: read(d) };
+      },
+      forget: (list) => { for (const m of list) if (queued.has(m)) this.decide(queued.get(m), { action: 'drop' }); },
+      record: (dir, m, state) => (entry ? this.addMessage(entry, dir, m, state) : null),
+      mark: (note, patch) => { if (note) this.markMessage(entry, note, patch); },
+      error: (text) => { if (entry) this.patchHistory(entry, { error: text }); },
+      closed: () => { this.sockets.delete(key); this.endEntry(entry, target); },
+    } });
+    conn.target = target;
+    this.sockets.set(key, conn);
+    return conn;
+  }
+
+  // ---------- WebSocket messages in history ----------
+
+  addMessage(entry, dir, m, state) {
+    const data = m.data || Buffer.alloc(0);
+    const cut = data.length > W.MAX_SHOWN;
+    const size = m.cut ? m.size : m.data ? data.length : m.size || 0;
+    const note = { n: ++entry.messageSeq, ts: Date.now(), dir, type: W.TYPES[m.opcode] || 'unknown', size,
+      data: cut ? Buffer.from(data.subarray(0, W.MAX_SHOWN)) : data, truncated: cut || !!m.cut, unread: m.data === null,
+      packed: !!m.packed, frames: m.frames || 1, state };
+    entry.messages.push(note);
+    let bytes = note.data.length;
+    while (entry.messages.length > 1 && (entry.messages.length > MAX_MESSAGES || entry.messageBytes + bytes > MESSAGE_BYTES)) {
+      const old = entry.messages.shift();
+      bytes -= old.data.length + (old.original?.length || 0);
+      entry.messagesLost = (entry.messagesLost || 0) + 1;
+    }
+    this.patchHistory(entry, { messageBytes: entry.messageBytes + bytes, size: entry.size + size });
+    this.messageChanged(entry, note);
+    return note;
+  }
+
+  markMessage(entry, note, { data, original, opcode, state }) {
+    note.state = state;
+    if (data) {
+      const cut = (b) => (b.length > W.MAX_SHOWN ? Buffer.from(b.subarray(0, W.MAX_SHOWN)) : b);
+      const before = note.data.length;
+      Object.assign(note, { original: original && cut(original), data: cut(data), size: data.length, truncated: data.length > W.MAX_SHOWN, type: W.TYPES[opcode] });
+      if (entry.messages.includes(note)) this.patchHistory(entry, { edited: true, messageBytes: entry.messageBytes + note.data.length + (note.original?.length || 0) - before });
+    }
+    this.messageChanged(entry, note);
+  }
+
+  messageChanged(entry, note) {
+    if (!this.history.has(entry.id)) return;
+    let list = this.wsDirty.get(entry.id);
+    if (!list) this.wsDirty.set(entry.id, list = new Set());
+    list.add(note);
+    this.wsTimer ??= setTimeout(() => {
+      this.wsTimer = null;
+      for (const [id, notes] of this.wsDirty) this.emit('messages', { id, items: [...notes].slice(-1000).map(messageSummary) });
+      this.wsDirty.clear();
+    }, 100);
+  }
+
+  messages(id) {
+    const e = this.history.get(id);
+    if (!e) throw new Error('Entry not found');
+    return { open: this.sockets.has(id), lost: e.messagesLost || 0, items: (e.messages || []).map(messageSummary) };
+  }
+
+  message(id, n) {
+    const m = this.history.get(id)?.messages?.find((x) => x.n === n);
+    if (!m) throw new Error('Message not found');
+    const show = (b) => {
+      const text = m.type === 'binary' ? null : R.bufToText(b);
+      return text == null ? { text: W.toHex(b.subarray(0, 256 * 1024)), binary: true } : { text, binary: false };
+    };
+    return { ...messageSummary(m), ...show(m.data), original: m.original ? show(m.original).text : null };
+  }
+
+  // Send an own message on an open connection
+  sendMessage(id, { dir, binary, text }) {
+    const conn = this.sockets.get(id);
+    if (!conn) throw new Error('The connection is closed');
+    if (this.S.kill) throw new Error('The kill switch is on');
+    conn.send(dir === 'in' ? 'in' : 'out', binary ? W.BINARY : W.TEXT, binary ? W.fromHex(text) : Buffer.from(text, 'utf8'));
   }
 
   // ---------- HTTP requests ----------
 
-  async onRequest(req, res, scheme) {
+  async onRequest(req, res, scheme, tunnel = false) {
     // Direct request to the proxy itself (e.g. http://127.0.0.1:8899/ca.pem)
-    if (scheme === 'http:' && !/^https?:\/\//i.test(req.url)) return this.serveLocal(req, res);
+    if (scheme === 'http:' && !tunnel && !/^https?:\/\//i.test(req.url)) return this.serveLocal(req, res);
 
-    const url = scheme === 'http:' ? req.url : `https://${req.headers.host}${req.url}`;
+    const url = scheme === 'http:' && !tunnel ? req.url : `${scheme}//${req.headers.host || this.authority.get(req.socket.remotePort)}${req.url}`;
     const { target, proc } = await this.isTarget(req.socket.remotePort);
     res.on('error', () => {});
 
@@ -516,24 +734,27 @@ class InterceptProxy extends EventEmitter {
 
   // ---------- intercept queue ----------
 
-  enqueue({ stage, method, url, raw, proc, status, entry }) {
+  // check: throws if a decision can't be used, onId: gets the id of the queue item
+  enqueue({ stage, method, url, raw, proc, status, entry, dir, binary, check, onId }) {
     return new Promise((resolve) => {
       const id = ++this.seq;
-      const item = { id, stage, method, url, raw, status, ts: Date.now(), process: proc?.name || '', entryId: entry?.id, resolve };
+      const item = { id, stage, method, url, raw, status, ts: Date.now(), process: proc?.name || '', entryId: entry?.id, dir, binary, check, resolve };
       this.queue.set(id, item);
+      onId?.(id);
       this.emit('queue-add', this.queueSummary(item));
       this.emit('status');
     });
   }
 
   queueSummary(it) {
-    const { resolve, ...rest } = it;
+    const { resolve, check, ...rest } = it;
     return rest;
   }
 
   decide(id, decision) {
     const it = this.queue.get(id);
     if (!it) return false;
+    it.check?.(decision);
     this.queue.delete(id);
     this.emit('queue-remove', id);
     this.emit('status');
@@ -607,7 +828,7 @@ class InterceptProxy extends EventEmitter {
     const mime = (e.resHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '').split(';')[0];
     return { id: e.id, ts: e.ts, kind: e.kind, method: e.method, url: e.url, host, path, status: e.status,
       mime, size: e.size, error: e.error, done: e.done, edited: !!(e.edited || e.origReq || e.origRes), process: e.process, ms: e.ms, inScope: this.scope.matches(e.url),
-      note: e.note || '', color: e.color || '' };
+      note: e.note || '', color: e.color || '', messages: e.messages?.length };
   }
 
   detail(id) {
@@ -616,7 +837,7 @@ class InterceptProxy extends EventEmitter {
     const request = R.buildRawRequest({ method: e.method, url: e.url, headers: e.reqHeaders,
       body: R.bodyForDisplay(e.reqBody, e.reqHeaders, e.reqTruncated) });
     let response;
-    if (e.status != null && e.kind === 'http') {
+    if (e.status != null && (e.kind === 'http' || (e.kind === 'ws' && e.resHeaders.length))) {
       response = R.buildRawResponse({ status: e.status, statusText: e.statusText, headers: e.resHeaders,
         body: e.done ? R.bodyForDisplay(e.resBody, e.resHeaders, e.resTruncated) : '[loading...]' });
     } else if (e.error) response = `[error] ${e.error}`;

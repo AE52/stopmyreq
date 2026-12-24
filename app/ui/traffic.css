@@ -106,3 +106,23 @@ tr[data-color]:not([data-color=""]) td:first-child { box-shadow: inset 3px 0 0 v
   #hList th:nth-child(8), #hList td:nth-child(8), #hList th:nth-child(10), #hList td:nth-child(10) { display: none; }
   #hList th.c-mime { width: 104px; } #hList th.c-n { width: 66px; } #hList th.c-t { width: 70px; }
 }
+
+/* ---------- WebSocket messages ---------- */
+
+.ws-list { flex: 1; overflow: auto; outline: none; padding: 4px; }
+.ws-row { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; height: 25px; padding: 0 8px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.ws-row:hover { background: var(--panel-2); }
+.ws-row.sel { background: var(--accent-bg); }
+.ws-row .dir { font-weight: 700; }
+.ws-row .dir.out { color: var(--green); }
+.ws-row .dir.in { color: var(--blue); }
+.ws-row .wt { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ws-row .wtext { font: 11.5px var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.ws-row.quiet .wtext, .ws-row.dropped .wtext { color: var(--text-3); }
+.ws-row.dropped .wtext { text-decoration: line-through; }
+.ws-row .wsize { color: var(--text-3); font-size: 11px; }
+.ws-row .chip { height: 17px; padding: 0 6px; font-size: 10.5px; }
+.ws-send { display: flex; align-items: flex-end; gap: 6px; padding: 8px; border-top: 1px solid var(--line); flex: none; }
+.ws-send select { height: 26px; font-size: 12px; }
+.ws-send textarea { flex: 1; min-width: 60px; height: 26px; max-height: 120px; padding: 4px 8px; resize: none; background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; font: 12px/16px var(--mono); user-select: text; field-sizing: content; }
+.ws-send textarea:focus-visible { border-color: var(--accent); outline: none; }

@@ -17,6 +17,10 @@ function trafficCommands({ proxy, settings, setSettings }) {
     },
     annotate: ({ id, note, color }) => proxy.annotate(id, { note, color }),
 
+    messages: ({ id }) => proxy.messages(id),
+    message: ({ id, n }) => proxy.message(id, n),
+    sendMessage: ({ id, dir, binary, text }) => proxy.sendMessage(id, { dir, binary, text }),
+
     siteMap: () => buildSiteMap([...proxy.history.values()].map((e) => proxy.histSummary(e)), proxy.scope),
 
     // Check rules that are being edited: errors per rule, how much of history they cover, optionally one URL

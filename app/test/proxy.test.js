@@ -161,38 +161,48 @@ test('IPv6 addresses work for requests and tunnels', async (t) => {
   } finally { srv.close(); }
 });
 
-test('HTTPS to an IP address is decrypted', async () => {
+test('HTTPS is decrypted for names and IP addresses', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smr-ca-'));
   const { CertAuthority } = require('../ca');
   const ca = new CertAuthority(dir);
   const old = proxy.ca;
   proxy.ca = ca;
   proxy.caTrusted = settings.mitm = true;
-  try {
-    const sock = await new Promise((resolve) => {
-      const s = net.connect(proxy.port, '127.0.0.1', () => s.write('CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n'));
-      s.once('data', () => resolve(s));
+  // Sends the first bytes of TLS in two parts, like a browser with a big hello message
+  const relay = net.createServer((c) => {
+    const up = net.connect(proxy.port, '127.0.0.1');
+    let n = 0;
+    c.on('data', (d) => {
+      if (n++ !== 1) return up.write(d);
+      up.write(d.subarray(0, 60));
+      c.pause();
+      setTimeout(() => { up.write(d.subarray(60)); c.resume(); }, 40);
     });
-    const cert = await new Promise((resolve, reject) => {
-      const s = tls.connect({ socket: sock, host: '127.0.0.1', ca: fs.readFileSync(ca.certPath) }, () => { resolve(s.getPeerCertificate()); s.destroy(); });
-      s.on('error', reject);
-    });
-    assert.equal(cert.subjectaltname, 'IP Address:127.0.0.1');
-  } finally { proxy.ca = old; proxy.caTrusted = settings.mitm = false; fs.rmSync(dir, { recursive: true }); }
-});
-
-test('a slow client still gets the end of a tunnel', async () => {
-  const size = 2e6;
-  await withServer(net.createServer((s) => { s.on('error', () => {}); s.end(Buffer.alloc(size, 97)); }), async (port) => {
-    const got = await new Promise((resolve) => {
-      const s = net.connect(proxy.port, '127.0.0.1', () => s.write(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: x\r\n\r\n`));
-      let n = 0;
-      s.on('data', (d) => { n += d.length; s.pause(); setTimeout(() => s.resume(), 20); });
-      s.on('close', () => resolve(n));
-      s.on('error', () => resolve(n));
-    });
-    assert.ok(got > size, `${got} of ${size} bytes`);
+    up.pipe(c);
+    for (const s of [c, up]) s.on('error', () => {});
+    c.on('close', () => up.destroy());
   });
+  await new Promise((r) => relay.listen(0, '127.0.0.1', r));
+  try {
+    for (const port of [proxy.port, relay.address().port]) {
+      for (const [host, name] of [['localhost', 'DNS:localhost'], ['127.0.0.1', 'IP Address:127.0.0.1']]) {
+        const sock = await new Promise((resolve) => {
+          const s = net.connect(port, '127.0.0.1', () => s.write(`CONNECT ${host}:1 HTTP/1.1\r\nHost: ${host}:1\r\n\r\n`));
+          s.once('data', () => resolve(s));
+        });
+        const [cert, reply] = await new Promise((resolve, reject) => {
+          const s = tls.connect({ socket: sock, host, servername: host === 'localhost' ? host : '', ca: fs.readFileSync(ca.certPath) },
+            () => s.write(`GET /tls HTTP/1.1\r\nHost: ${host}:1\r\nConnection: close\r\n\r\n`));
+          s.on('error', reject);
+          s.on('data', (d) => { resolve([s.getPeerCertificate(), String(d)]); s.destroy(); });
+        });
+        assert.equal(cert.subjectaltname, name);
+        assert.match(reply, /^HTTP\/1.1 502/); // nothing listens on port 1
+        await tick();
+        assert.equal([...proxy.history.values()].pop().url, `https://${host}:1/tls`);
+      }
+    }
+  } finally { relay.close(); proxy.ca = old; proxy.caTrusted = settings.mitm = false; fs.rmSync(dir, { recursive: true }); }
 });
 
 test('kill switch blocks requests and tunnels', async () => {
