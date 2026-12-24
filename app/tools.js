@@ -7,6 +7,8 @@ const { FindingStore, toHtml, toJson } = require('./findings');
 const { PassiveChecks } = require('./passive');
 const { Gate } = require('./send');
 const { Runner, listSteps } = require('./runner');
+const { TokenCollector } = require('./tokens');
+const { analyse } = require('./randomness');
 
 // Without the scope module nothing is in scope, so nothing that needs it can run
 let Scope = null;
@@ -31,6 +33,9 @@ class Tools {
     const gate = this.gate = new Gate({ scope: () => this.scope(), killed: () => !!ctx.settings?.kill });
     const runner = this.runner = new Runner({ gate });
     runner.on('change', (data) => ctx.send?.({ type: 'runner', data }));
+
+    const tokens = this.tokens = new TokenCollector({ gate });
+    tokens.on('change', (data) => ctx.send?.({ type: 'tokens', data }));
 
     this.cmds = {
       rtState: () => repeater.state(),
@@ -60,6 +65,14 @@ class Tools {
         const f = await ctx.openFile({ title: 'Choose a payload file', max: MAX_FILE });
         return f && runner.addFile(f.name, f.text);
       },
+      tokenState: () => tokens.state(),
+      tokenFind: (m) => tokens.find(m.cfg),
+      tokenStart: (m) => tokens.start(m.cfg),
+      tokenPause: () => tokens.pause(),
+      tokenResume: () => tokens.resume(),
+      tokenStop: () => tokens.stop(),
+      tokenList: () => tokens.tokens,
+      tokenTest: (m) => analyse(m.list ?? tokens.tokens),
     };
   }
 
@@ -74,6 +87,7 @@ class Tools {
   // Kill switch and quit: end everything that sends on its own
   stopAll(reason) {
     this.runner.stop(reason);
+    this.tokens.stop(reason);
   }
 
   has(cmd) { return Object.hasOwn(this.cmds, cmd); }

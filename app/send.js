@@ -14,7 +14,7 @@ const find = (headers, name) => headers.find(([k]) => k.toLowerCase() === name)?
 
 // fatal: the whole run has to end, not only this request
 class GateError extends Error {
-  constructor(message, fatal = false) { super(message); this.fatal = fatal; }
+  constructor(message, fatal = false) { super(message); this.name = 'GateError'; this.fatal = fatal; }
 }
 
 class Gate {
