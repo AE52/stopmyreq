@@ -106,7 +106,7 @@ function renderActive() {
   $('aStop').disabled = !active;
   $('aStop').classList.toggle('stop-on', active);
   const word = { running: 'Running', paused: 'Paused', done: 'Finished', stopped: 'Stopped' }[s.state];
-  $('aInfo').textContent = s.enabled && word ? `${word}, ${plural(s.sent, 'request')}, ${plural(s.found, 'finding')}${s.current ? `, ${s.current}` : ''}` : '';
+  $('aInfo').textContent = s.enabled && word ? `${word}, ${plural(s.sent, 'request')}, ${plural(s.found, 'finding')}${s.by ? `, started by ${s.by}` : ''}${s.current ? `, ${s.current}` : ''}` : '';
   $('aInfo').title = s.current || '';
   $('aNote').textContent = s.reason || '';
   $('aNote').classList.toggle('hidden', !s.reason);

@@ -419,12 +419,12 @@
               <h3>AI (MCP)</h3>
               <span id="mcpState" class="chip"></span>
             </div>
-            <p class="desc">Lets AI tools like Claude Code read captured requests and use the kill switch, intercept and repeater.
+            <p class="desc">Lets AI tools like Claude Code read captured requests, the site map and findings, and use the kill switch, intercept, rules, Repeater, Runner and checks.
               The AI can see everything StopMyReq records, including cookies and tokens.</p>
             <label class="opt"><input type="checkbox" id="sMcp"><span class="track"></span>
               <span><b>MCP server</b><small>Only reachable from this computer and needs the token below.</small></span></label>
             <label class="opt"><input type="checkbox" id="sMcpWrite"><span class="track"></span>
-              <span><b>Allow changes</b><small>Kill switch, intercept, forward / drop and sending requests. Off means read only.</small></span></label>
+              <span><b>Allow changes</b><small>Kill switch, intercept, forward / drop, rules, Runner, active checks and sending requests. Off means read only. The AI can never change the scope or confirm a host for active checks.</small></span></label>
             <div id="mcpConnect" class="mcp-connect hidden">
               <span class="mcp-label">Add it to Claude Code with this command:</span>
               <pre id="mcpCmd" class="cmd"></pre>

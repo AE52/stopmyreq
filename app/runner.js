@@ -187,6 +187,7 @@ class Runner extends EventEmitter {
     this.timer = null;
     this.job = null;
     this.plan = null;
+    this.by = '';
     this.run = 0; // goes up with every start and clear, so the window knows when old rows are gone
   }
 
@@ -210,7 +211,8 @@ class Runner extends EventEmitter {
     return { positions: plan.positions, total: plan.total, count: plan.count, url: req.url, first: first.slice(0, 5000), blocked };
   }
 
-  start(cfg) {
+  // by: who started it, if it was not the user
+  start(cfg, by = '') {
     if (this.job?.active) throw new Error('A run is still active. Stop it first.');
     const plan = makePlan(cfg, this.files);
     const match = makeMatcher(cfg.match);
@@ -218,6 +220,7 @@ class Runner extends EventEmitter {
     this.gate.check(first.url, first.headers);
     this.clear();
     this.plan = plan;
+    this.by = by;
     let i = 0;
     let fails = 0;
     const job = this.job = new Job({
@@ -280,7 +283,7 @@ class Runner extends EventEmitter {
   }
 
   state() {
-    return { run: this.run, state: this.job?.state || 'idle', reason: this.job?.reason || '', sent: this.rows.length, count: this.plan?.count || 0, total: this.plan?.total || 0 };
+    return { run: this.run, state: this.job?.state || 'idle', reason: this.job?.reason || '', sent: this.rows.length, count: this.plan?.count || 0, total: this.plan?.total || 0, by: this.by };
   }
 
   detail(n) {
@@ -290,7 +293,7 @@ class Runner extends EventEmitter {
     return { request: raw, scheme: this.plan.scheme, response: this.texts.get(n) ?? (row.error ? `[error] ${row.error}` : '[This response was dropped to save memory. Send the request again to see it.]') };
   }
 
-  pause() { this.job?.pause(''); }
+  pause(reason = '') { this.job?.pause(reason); }
   resume() { this.job?.resume(); }
   stop(reason = '') { this.job?.stop(reason); }
 
@@ -302,6 +305,7 @@ class Runner extends EventEmitter {
     this.kept = 0;
     this.plan = null;
     this.job = null;
+    this.by = '';
     this.run++;
     return this.state();
   }

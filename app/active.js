@@ -98,6 +98,7 @@ class ActiveChecks extends EventEmitter {
     this.max = 0;
     this.found = 0;
     this.current = '';
+    this.by = '';
     this.skipped = [];
     this.timer = null;
   }
@@ -119,7 +120,7 @@ class ActiveChecks extends EventEmitter {
 
   state() {
     return { enabled: this.enabled, hosts: [...this.hosts], state: this.job?.state || 'idle', reason: this.job?.reason || '',
-      sent: this.sent, max: this.max, found: this.found, current: this.current, skipped: this.skipped, checks: CHECKS };
+      sent: this.sent, max: this.max, found: this.found, current: this.current, skipped: this.skipped, by: this.by, checks: CHECKS };
   }
 
   // In-scope requests from History, one per method, path and set of parameter names
@@ -141,7 +142,7 @@ class ActiveChecks extends EventEmitter {
   }
 
   // ids: requests to test. careful: the ones with a risk that the user picked one by one.
-  start({ ids = [], careful = [], checks = CHECKS.map((c) => c.id), delay, max } = {}) {
+  start({ ids = [], careful = [], checks = CHECKS.map((c) => c.id), delay, max } = {}, by = '') {
     if (!this.enabled) throw new Error('Active checks are off');
     if (this.job?.active) throw new Error('Active checks are running already');
     const wanted = new Set(checks);
@@ -163,6 +164,7 @@ class ActiveChecks extends EventEmitter {
     }
     if (!list.length) throw new Error(skipped.length ? `Nothing to test. ${skipped[0].why}.` : 'Pick at least one request');
 
+    this.by = by; // who started it, if it was not the user
     this.skipped = skipped;
     this.sent = 0;
     this.found = 0;
@@ -300,7 +302,7 @@ class ActiveChecks extends EventEmitter {
     if (now) run(); else if (!this.timer) this.timer = setTimeout(run, 250);
   }
 
-  pause() { this.job?.pause(''); }
+  pause(reason = '') { this.job?.pause(reason); }
   resume() { this.job?.resume(); }
   stop(reason = '') { this.job?.stop(reason); }
 }

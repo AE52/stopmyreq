@@ -336,7 +336,7 @@ app.whenReady().then(async () => {
   }
   mcpTokenFile = path.join(dir, 'mcp-token');
   mcp = new McpServer({
-    proxy, status, version: app.getVersion(),
+    proxy, status, tools, version: app.getVersion(),
     setSettings: (patch) => setSettings(patch),
     allowWrite: () => !!S.mcpWrite,
   });

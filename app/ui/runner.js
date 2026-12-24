@@ -274,6 +274,7 @@ function renderRunner() {
     const word = { running: 'Running', paused: 'Paused', done: 'Finished', stopped: 'Stopped' }[s.state];
     info = `${word}, ${s.sent.toLocaleString('en-US')} of ${s.count.toLocaleString('en-US')}`;
     if (s.count < s.total) info += ` (${s.total.toLocaleString('en-US')} possible)`;
+    if (s.by) info += `, started by ${s.by}`;
     note = s.reason;
   } else if (nPlan?.error) info = nPlan.error;
   else if (nPlan) {
