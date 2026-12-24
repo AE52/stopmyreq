@@ -339,12 +339,17 @@ class InterceptProxy extends EventEmitter {
         if (entry) this.patchHistory(entry, { error: 'Dropped', done: true });
         return req.socket.destroy();
       }
-      if (d.raw != null && d.raw !== raw) {
+      const text = R.bodyForDisplay(body, headers);
+      if (d.raw != null && R.editedText(d.raw, raw) != null) {
         try {
           const p = R.parseRawRequest(d.raw, new URL(reqUrl).protocol);
+          p.body = R.editedText(p.body, text) ?? text;
           this.keepOriginal(entry, 'origReq', { method, url: reqUrl, headers, body });
           method = p.method; reqUrl = p.url; headers = p.headers;
-          body = p.body === R.BINARY_PLACEHOLDER ? body : Buffer.from(p.body, 'utf8');
+          if (p.body !== text) {
+            if (body.length) headers = headers.filter(([k]) => k.toLowerCase() !== 'content-encoding'); // the text was unpacked
+            body = Buffer.from(p.body, 'utf8');
+          }
           if (entry) this.patchHistory(entry, { method, url: reqUrl, reqHeaders: headers, ...storedReqBody(body), edited: true });
         } catch (e) {
           if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}`, done: true });
@@ -451,9 +456,10 @@ class InterceptProxy extends EventEmitter {
       const raw = R.buildRawResponse({ status, statusText, headers: headers.filter(([k]) => !HOP.has(k.toLowerCase())), body: R.bodyForDisplay(body, headers) });
       const d = await this.enqueue({ stage: 'response', method, url, raw, status, entry });
       if (d.action === 'drop') { if (entry) this.patchHistory(entry, { error: 'Response dropped', done: true }); return res.destroy(); }
-      if (d.raw != null && d.raw !== raw) {
+      if (d.raw != null && R.editedText(d.raw, raw) != null) {
         let p;
-        try { p = R.parseRawResponse(d.raw); } catch (e) {
+        const text = R.bodyForDisplay(body, headers);
+        try { p = R.parseRawResponse(d.raw); p.body = R.editedText(p.body, text) ?? text; } catch (e) {
           if (entry) this.patchHistory(entry, { error: `Edit error: ${e.message}`, done: true });
           res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
           return res.end(`StopMyReq: could not parse the edited response: ${e.message}`);
@@ -462,7 +468,7 @@ class InterceptProxy extends EventEmitter {
         const enc = headers.find(([k]) => k.toLowerCase() === 'content-encoding');
         ({ status, statusText } = p);
         headers = p.headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
-        if (p.body !== R.BINARY_PLACEHOLDER) body = Buffer.from(p.body, 'utf8');
+        if (p.body !== text) body = Buffer.from(p.body, 'utf8');
         else if (enc) headers.push(enc);
         if (entry) this.patchHistory(entry, { status, statusText, resHeaders: headers, edited: true });
       }

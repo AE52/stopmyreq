@@ -62,3 +62,12 @@ test('decoding is limited and handles more than one encoding', () => {
   const bomb = zlib.gzipSync(Buffer.alloc(80 * 1024 * 1024));
   assert.equal(R.unpack(bomb, 'gzip'), null);
 });
+
+test('line endings of a body survive an editor', () => {
+  const original = '--x\r\nA: 1\r\n\r\nfile\r\n--x--\r\n';
+  const shown = original.replace(/\r\n/g, '\n'); // what a textarea gives back
+  assert.equal(R.editedText(shown, original), null);
+  assert.equal(R.editedText(shown.replace('file', 'data'), original), original.replace('file', 'data'));
+  assert.equal(R.editedText('a\nb', 'a\nc'), 'a\nb');
+  assert.equal(R.parseRawRequest(`POST / HTTP/1.1\r\nHost: a\r\n\r\n${original}`).body, original);
+});

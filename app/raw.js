@@ -6,7 +6,7 @@ const BINARY_PLACEHOLDER = '[[binary body, sent unchanged]]';
 function bufToText(buf) {
   if (!buf || !buf.length) return '';
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
   } catch {
     return null;
   }
@@ -32,11 +32,22 @@ function buildRawRequest({ method, url, headers, body }) {
   return lines.join('\n') + '\n\n' + (body ?? '');
 }
 
+// The body keeps its line endings, multipart uploads need them
 function splitHeadBody(raw) {
-  const norm = raw.replace(/\r\n/g, '\n');
-  const idx = norm.indexOf('\n\n');
-  if (idx < 0) return { head: norm.replace(/\n+$/, ''), body: '' };
-  return { head: norm.slice(0, idx), body: norm.slice(idx + 2) };
+  const m = raw.match(/\r?\n\r?\n/);
+  const lines = (s) => s.replace(/\r\n/g, '\n');
+  if (!m) return { head: lines(raw).replace(/\n+$/, ''), body: '' };
+  return { head: lines(raw.slice(0, m.index)), body: raw.slice(m.index + m[0].length) };
+}
+
+// Text editors turn \r\n into \n. Returns null if that is the only difference to the original,
+// or the edited text with the line endings the original had.
+function editedText(edited, original) {
+  if (edited === original) return null;
+  if (!original.includes('\r\n') || edited.includes('\r')) return edited;
+  if (edited === original.replace(/\r\n?/g, '\n')) return null;
+  if (/(^|[^\r])\n/.test(original)) return edited; // mixed, can't tell which ones were changed
+  return edited.replace(/\n/g, '\r\n');
 }
 
 function parseHeaderLines(lines) {
@@ -128,6 +139,6 @@ function bodyForDisplay(buf, headers, truncated) {
 }
 
 module.exports = {
-  BINARY_PLACEHOLDER, bufToText, pairsFromRaw, buildRawRequest, parseRawRequest,
+  BINARY_PLACEHOLDER, editedText, bufToText, pairsFromRaw, buildRawRequest, parseRawRequest,
   buildRawResponse, parseRawResponse, unpack, decodeBody, bodyForDisplay,
 };

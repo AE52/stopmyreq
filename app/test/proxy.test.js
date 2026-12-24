@@ -274,6 +274,32 @@ test('a held HEAD response keeps its length', async () => {
   } finally { proxy.off('queue-add', onAdd); settings.intercept = false; settings.interceptResponses = false; }
 });
 
+test('a multipart upload keeps its line endings when it is held', async () => {
+  settings.intercept = true;
+  const body = '--x\r\nContent-Disposition: form-data; name="a"\r\n\r\none\r\n--x--\r\n';
+  const editor = (text) => text.replace(/\r\n/g, '\n');
+  try {
+    proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'forward', raw: editor(item.raw) }));
+    await viaProxy('/crlf1', { method: 'POST', body });
+    assert.equal(seen.find((s) => s.url === '/crlf1').body, body);
+    proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'forward', raw: editor(item.raw).replace('one', 'two') }));
+    await viaProxy('/crlf2', { method: 'POST', body });
+    assert.equal(seen.find((s) => s.url === '/crlf2').body, body.replace('one', 'two'));
+
+    // A packed body stays packed when only the headers change
+    const zlib = require('zlib');
+    for (const [from, to, enc] of [['/gz', '/gz1', 'gzip'], ['packed', 'plain', undefined]]) {
+      proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'forward', raw: item.raw.replace(from, to) }));
+      let got;
+      await withServer((req, res) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => { got = [req.headers['content-encoding'], Buffer.concat(c)]; res.end(); }); }, async (port) => {
+        await new Promise((resolve) => { http.request({ host: '127.0.0.1', port: proxy.port, method: 'POST', path: `http://127.0.0.1:${port}/gz`, headers: { host: `127.0.0.1:${port}`, 'content-encoding': 'gzip' } }, (res) => { res.resume(); res.on('end', resolve); }).end(zlib.gzipSync('packed')); });
+      });
+      assert.equal(got[0], enc);
+      assert.equal((enc ? zlib.gunzipSync(got[1]) : got[1]).toString(), enc ? 'packed' : 'plain');
+    }
+  } finally { settings.intercept = false; }
+});
+
 test('dropped requests never reach the server', async () => {
   settings.intercept = true;
   proxy.once('queue-add', (item) => proxy.decide(item.id, { action: 'drop' }));
