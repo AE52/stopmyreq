@@ -55,7 +55,7 @@ function diffCell(run, side, mode) {
   const c = el('div', `dcell ${own && run.t !== 'same' ? run.t : ''}${own ? '' : ' none'}`);
   if (!own) return c;
   if (mode === 'line') c.append(el('span', 'dnum', side === 'a' ? run.la : run.lb));
-  c.append(el('pre', '', run.text === '' ? ' ' : run.text));
+  c.append(el('pre', '', `${run.text}\n`)); // the last line break is not drawn, so this keeps an empty last line visible
   return c;
 }
 

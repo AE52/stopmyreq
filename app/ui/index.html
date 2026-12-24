@@ -169,7 +169,6 @@
           <div class="toolbar-spacer"></div>
           <span id="rStatus" class="pill hidden"></span>
           <span id="rInfo" class="muted"></span>
-          <button id="btnRPair" title="Compare this response with the one before it">Compare with previous</button>
         </div>
         <div class="split h" data-split="repeater">
           <div class="pane">
@@ -178,7 +177,7 @@
           </div>
           <div class="gutter"></div>
           <div class="pane">
-            <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="rRes" title="Copy">Copy</button><button class="icon-btn" data-send="rRes" title="Use this in another tool">Send to ▾</button></div>
+            <div class="pane-head"><span>Response</span><button id="btnRPair" class="icon-btn copy" title="Compare this response with the one before it">Compare with previous</button><button class="icon-btn" data-copy="rRes" title="Copy">Copy</button><button class="icon-btn" data-send="rRes" title="Use this in another tool">Send to ▾</button></div>
             <pre id="rRes" class="code view"></pre>
           </div>
         </div>
@@ -274,11 +273,11 @@
   <script src="app.js"></script>
   <script src="tools.js"></script>
   <script src="repeater.js"></script>
+  <script src="runner.js"></script>
   <script src="compare.js"></script>
   <script src="converter.js"></script>
-  <script src="checks.js"></script>
-  <script src="runner.js"></script>
   <script src="tokens.js"></script>
+  <script src="checks.js"></script>
   <script src="active.js"></script>
 </body>
 </html>

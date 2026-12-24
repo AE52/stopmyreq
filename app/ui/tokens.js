@@ -95,7 +95,7 @@ const VERDICT = { clean: 'ok', part: 'info', few: 'warn', none: 'info', doubt: '
 function bar(value, max) {
   const b = el('div', 'kbar');
   const i = el('i');
-  i.style.width = `${Math.max(2, Math.min(100, (value / max) * 100))}%`;
+  i.style.width = `${Math.min(100, (value / max) * 100)}%`;
   b.append(i);
   return b;
 }
@@ -117,7 +117,7 @@ function renderResult(r) {
   const facts = [['Tokens', r.total], ['Different', r.unique], ['Length', r.length]];
   const c = r.characters;
   if (c) {
-    facts.push(['Characters used', `${c.alphabet} (${c.size})`], ['Changing characters', `${c.moving} of ${r.length}`], ['Entropy, at most', `${Math.floor(c.entropy)} bits`]);
+    facts.push(['Characters used', `${c.alphabet} (${c.size})`], ['Changing characters', `${c.moving} of ${r.length}`], ['Entropy, at most', `${Math.round(c.entropy)} bits`]);
     facts.push(['Uneven characters', c.uneven == null ? `needs ${c.need.toLocaleString('en-US')} tokens` : c.uneven]);
   }
   if (r.bits) {

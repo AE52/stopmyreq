@@ -6,21 +6,21 @@ addScreen({
     <div class="toolbar">
       <div class="segmented" id="fWhich"><button data-v="findings" class="on">Findings</button><button data-v="active">Active checks</button></div>
       <div class="tools" id="fTools">
-        <div class="sep"></div>
         <div class="segmented" id="fSeverity">
           <button data-v="" class="on">All</button><button data-v="high">High</button><button data-v="medium">Medium</button><button data-v="low">Low</button><button data-v="info">Info</button>
         </div>
         <input id="fFilter" class="filter" placeholder="Filter by host or text">
         <label class="check" title="Looks at recorded responses. Sends nothing."><input type="checkbox" id="fPassive"> Passive checks</label>
-        <div class="toolbar-spacer"></div>
-        <span id="fInfo" class="muted"></span>
-        <button id="fHtml">Export HTML</button>
-        <button id="fJson">Export JSON</button>
-        <button id="fClear" class="danger-ghost">Clear</button>
+        <div class="row push">
+          <span id="fInfo" class="muted"></span>
+          <button id="fHtml">Export HTML</button>
+          <button id="fJson">Export JSON</button>
+          <button id="fClear" class="danger-ghost">Clear</button>
+        </div>
       </div>
       <div class="tools hidden" id="aTools"></div>
     </div>
-    <div class="view" id="fView">
+    <div class="subview" id="fView">
       <div class="split h" data-split="checks">
         <div class="pane">
           <div id="fList" class="flist"></div>
@@ -30,7 +30,7 @@ addScreen({
         <div class="pane"><div id="fDetail" class="fdetail"></div></div>
       </div>
     </div>
-    <div class="view hidden" id="aView"></div>`,
+    <div class="subview hidden" id="aView"></div>`,
 });
 
 let findings = { items: [], dropped: 0, checked: 0, skipped: 0 };
@@ -78,11 +78,11 @@ function renderFindings() {
   const total = findings.items.length;
   $('fCount').textContent = total || '';
   $('fInfo').textContent = [total === fShown.length ? plural(total, 'finding') : `${fShown.length} of ${total}`,
-    `${plural(findings.checked, 'response')} checked`,
     findings.skipped && `${findings.skipped} skipped`, findings.dropped && `${findings.dropped} left out, the list is full`].filter(Boolean).join(' · ');
+  $('fInfo').title = `${plural(findings.checked, 'response')} checked`;
   $('fEmpty').classList.toggle('hidden', fShown.length > 0);
   $('fEmptyTitle').textContent = total ? 'Nothing matches the filter' : 'No findings';
-  $('fEmptyText').textContent = total ? 'Try another severity or text.' : 'Recorded responses are checked for common problems. That sends nothing to the server.';
+  $('fEmptyText').textContent = total ? 'Try another severity or text.' : `Recorded responses are checked for common problems. That sends nothing to the server. ${plural(findings.checked, 'response')} checked so far.`;
   for (const id of ['fHtml', 'fJson']) $(id).disabled = !fShown.length;
   $('fClear').disabled = !total;
   renderFinding(fShown.find((x) => x.id === fSel));

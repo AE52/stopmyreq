@@ -76,7 +76,10 @@ function renderTargets() {
     c.append(box);
     const m = el('td');
     m.append(el('span', `m ${t.method}`, t.method));
-    tr.append(c, m, td(t.url, 'path', t.url), td(t.risk, 'risk', t.risk));
+    const [host, path] = splitUrl(t.url);
+    const where = td(path, 'path', t.url);
+    where.append(el('span', 'ahost', host));
+    tr.append(c, m, where, td(t.risk, 'risk', t.risk));
     body.append(tr);
   }
   const safe = aTargets.items.filter((t) => !t.risk);

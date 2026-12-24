@@ -14,7 +14,7 @@ addScreen({
     </div>
     <div id="nNote" class="notebar hidden"></div>
 
-    <div id="nSetup" class="view">
+    <div id="nSetup" class="subview">
       <div class="split h" data-split="runner-setup">
         <div class="pane">
           <div class="pane-head"><span>Request</span><button id="nMark" class="icon-btn copy" title="Put marks around the selected text">Mark selection</button><button id="nUnmark" class="icon-btn">Clear marks</button>
@@ -46,7 +46,7 @@ addScreen({
       </div>
     </div>
 
-    <div id="nResults" class="view hidden">
+    <div id="nResults" class="subview hidden">
       <div class="toolbar sub">
         <input id="nFilter" class="filter" placeholder="Filter by payload or error">
         <input id="nStatus" class="filter short" placeholder="Status, e.g. 200 or 4xx">

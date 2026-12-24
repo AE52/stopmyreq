@@ -53,14 +53,14 @@ function renderConverter(r) {
     const head = el('div', 'step-head');
     const button = (label, title, fn) => { const b = el('button', 'icon-btn', label); b.title = title; b.onclick = fn; head.append(b); return b; };
     head.append(el('b', '', `${i + 1}. ${vOps.get(op)?.name || op}`),
-      el('span', 'muted', out && !out.error ? `${fmtSize(out.size) || '0 B'}${out.binary ? ', binary shown as hex' : ''}` : ''), el('span', 'toolbar-spacer'));
+      el('span', 'muted', out && !out.error ? `${fmtSize(out.size) || '0 B'}${out.binary ? ', shown as hex' : ''}` : ''), el('span', 'toolbar-spacer'));
     if (out && !out.error && !out.binary) button('Copy', 'Copy this result', () => copyText(out.text));
     button('↑', 'Move up', () => { [vSteps[i - 1], vSteps[i]] = [vSteps[i], vSteps[i - 1]]; runConverter(); }).disabled = i === 0;
     button('×', 'Remove this step', () => { vSteps.splice(i, 1); runConverter(); });
     box.append(head);
     if (!out) box.append(el('p', 'step-note', 'Waits for the step above.'));
     else if (out.error) box.append(el('p', 'step-note error', out.error));
-    else box.append(el('pre', '', out.text.length > 200000 ? `${out.text.slice(0, 200000)}\n[... only the first 200,000 characters are shown]` : out.text));
+    else box.append(el('pre', out.binary ? 'hexdump' : '', out.text.length > 200000 ? `${out.text.slice(0, 200000)}\n[... only the first 200,000 characters are shown]` : out.text));
     list.append(box);
   });
   list.scrollTop = keep;
