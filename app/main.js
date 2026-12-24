@@ -4,8 +4,9 @@ const path = require('path');
 const fs = require('fs');
 const { CertAuthority } = require('./ca');
 const { InterceptProxy } = require('./proxy');
-const { SystemProxy, freezeBrowsers: pauseBrowsers, inspect } = require('./system');
-const { BROWSERS, IDS } = require('./browsers');
+const system = require('./system');
+const { BROWSERS, IDS, canReconnect } = require('./browsers');
+const { Reconnect } = require('./reconnect');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
@@ -17,6 +18,8 @@ const { cleanScripts } = require('./scripts');
 const { createScriptWindow } = require('./script-window');
 
 const isMac = process.platform === 'darwin';
+
+const { SystemProxy, freezeBrowsers: pauseBrowsers, inspect } = system;
 
 // Testing: leave OS settings and other processes alone
 const HANDS_OFF = !!process.env.SMR_NO_SYSPROXY;
@@ -33,6 +36,7 @@ const DEFAULTS = {
   chromeOnly: true,    // only stop/capture the browsers below, other apps pass through untouched
   browsers: ['chrome', 'chromium'],
   freezeOnKill: true,  // also pause the browser's network process on kill
+  reconnectOnStart: false, // see reconnect.js
   capture: true,
   intercept: false,
   interceptResponses: false,
@@ -56,7 +60,7 @@ const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy, mcp, traffic, tools;
+let win, tray, proxy, ca, sysProxy, mcp, traffic, tools, reconnect;
 let mcpTokenFile;
 let S;
 let settingsFile;
@@ -89,6 +93,7 @@ function status() {
   return {
     type: 'status', settings, caTrusted: proxy?.caTrusted, systemProxy: sysProxy?.enabled,
     port: proxy?.port || S.port, listening: !!proxy?.port, queued: proxy?.queue.size || 0, connections: proxy?.clientSockets.size || 0, frozen: frozenCount,
+    direct: reconnect?.status(),
     caPath: ca?.certPath,
     mcp: { running: !!mcp?.running, port: mcp?.port || S.mcpPort, error: mcp?.error || '' },
   };
@@ -118,7 +123,12 @@ async function applySettings(patch) {
       tools.stopAll('The kill switch is on');
       // Close sockets first, pausing the network process can take a moment on Windows
       await proxy.applyKill();
+      const replacing = reconnect.busy;
       if (S.freezeOnKill) frozenCount = await freezeBrowsers(true, S.browsers);
+      if (S.freezeOnKill && replacing) { // a network process was just being replaced: pause the new one too
+        await replacing.catch(() => {});
+        frozenCount = await freezeBrowsers(true, S.browsers);
+      }
     } else {
       await freezeBrowsers(false);
       frozenCount = 0;
@@ -138,6 +148,7 @@ async function applySettings(patch) {
     if (S.systemProxy) await sysProxy.enable(proxy.port);
     else await sysProxy.restore();
   }
+  if (S.systemProxy !== prev.systemProxy || String(S.browsers) !== String(prev.browsers)) reconnect.watch().catch(() => {});
   if (S.scopeRules !== prev.scopeRules) proxy.refreshHistory();
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
   if (S.mcp !== prev.mcp || S.mcpPort !== prev.mcpPort) await restartMcp();
@@ -285,9 +296,10 @@ async function handle(msg) {
       refreshUi();
       return proxy.caTrusted;
     case 'revealCA': return shell.showItemInFolder(ca.certPath);
+    case 'reconnect': return reconnect.run(); // only from the window, there is no MCP tool for it
     case 'browsers': {
       const { running, unsure } = await inspect();
-      return BROWSERS.filter((b) => isMac || !b.macOnly).map((b) => ({ id: b.id, name: b.name, running: running.includes(b.id), unsure: unsure.includes(b.id), supported: isMac || b.win.length > 0 }));
+      return BROWSERS.filter((b) => isMac || !b.macOnly).map((b) => ({ id: b.id, name: b.name, running: running.includes(b.id), unsure: unsure.includes(b.id), supported: isMac || b.win.length > 0, reconnect: canReconnect(b.id) }));
     }
     default:
       if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
@@ -336,6 +348,10 @@ app.whenReady().then(async () => {
     beforeOpen: () => tools.projectOpening(),
   });
 
+  reconnect = new Reconnect({
+    system, settings: () => S, proxyOn: () => !!sysProxy.enabled, frozen: () => frozenCount, handsOff: HANDS_OFF, onChange: refreshUi,
+  });
+
   try {
     await proxy.start(S.port);
   } catch (e) {
@@ -365,6 +381,10 @@ app.whenReady().then(async () => {
   createWindow();
   updateTray();
   setInterval(() => send(status()), 2000);
+  setInterval(() => reconnect.check().catch(() => {}), 15000);
+  reconnect.watch()
+    .then(() => { if (S.reconnectOnStart && reconnect.old.size) return reconnect.run(); })
+    .catch((e) => console.warn('Reconnect:', e.message));
   if (process.env.SMR_SNAPSHOT) {
     win.webContents.once('did-finish-load', () => setTimeout(async () => {
       fs.writeFileSync(process.env.SMR_SNAPSHOT, (await win.webContents.capturePage()).toPNG());

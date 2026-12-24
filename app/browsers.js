@@ -16,6 +16,9 @@ const BROWSERS = [
 ];
 const IDS = BROWSERS.map((b) => b.id);
 
+// Only Chromium starts its network process again without harm. Firefox has none, and Safari's loses its cookies and page storage.
+const canReconnect = (id) => BROWSERS.some((b) => b.id === id && !b.layout);
+
 function browserForApp(appName) {
   if (!appName) return null;
   for (const b of BROWSERS) {
@@ -61,4 +64,4 @@ function webKitServices(text, pid) {
   return out;
 }
 
-module.exports = { BROWSERS, IDS, browserForApp, browserForExe, outerApp, isSafari, isFirefoxNetwork, isWebKitNetwork, webKitServices };
+module.exports = { BROWSERS, IDS, canReconnect, browserForApp, browserForExe, outerApp, isSafari, isFirefoxNetwork, isWebKitNetwork, webKitServices };
