@@ -1,0 +1,51 @@
+/* Sites, rules, history search, WebSocket messages, projects */
+
+.tools { display: contents; }
+.tools.hidden { display: none; }
+.seg-count { font-size: 11px; color: var(--text-3); }
+.seg-count:empty { display: none; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.small-note { font-size: 12px; }
+.small-note:empty { display: none; }
+.card.wide { max-width: 980px; }
+button.mini { height: 24px; padding: 0 9px; font-size: 12px; }
+select { height: 30px; padding: 0 6px; }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- site map ---------- */
+
+.split > .pane.tree-pane { flex: 0 0 48%; }
+.tree { flex: 1; overflow: auto; padding: 6px; outline: none; }
+.tnode { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 8px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.tnode:hover { background: var(--panel-2); }
+.tnode.sel { background: var(--accent-bg); }
+.tree:focus-visible .tnode.sel { box-shadow: inset 0 0 0 1px var(--accent); }
+.tnode .caret { width: 16px; flex: none; text-align: center; color: var(--text-3); font-size: 10px; }
+.tnode .tname { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; }
+.tnode.site .tname { font-weight: 600; }
+.tnode .ttype { margin-left: auto; padding-left: 8px; color: var(--text-3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.tnode .tcount { color: var(--text-3); font-size: 11px; min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+.scope-mark { width: 7px; height: 7px; border-radius: 50%; flex: none; border: 1.5px solid var(--line-2); }
+.scope-mark.in { background: var(--accent); border-color: var(--accent); }
+.scope-mark.part { border-color: var(--accent); }
+
+.site-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; font-size: 12px; user-select: text; }
+.facts dt, .facts .k { color: var(--text-3); }
+.facts .v { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+
+/* ---------- rule editors ---------- */
+
+.scope-view { flex: 1; overflow: auto; padding: 4px 16px 24px; display: flex; flex-direction: column; gap: 14px; align-items: center; }
+.rule-list { display: flex; flex-direction: column; gap: 6px; }
+.rule-list:empty { display: none; }
+.srule { display: grid; grid-template-columns: auto auto auto auto minmax(120px, 1.4fr) minmax(90px, 1fr) auto; gap: 6px; align-items: center; }
+.srule input[type=text] { width: 100%; min-width: 0; font-family: var(--mono); font-size: 12px; }
+.srule.off input[type=text], .srule.off select { opacity: .5; }
+.srule .err-msg { grid-column: 5 / -1; }
+.srule .kind-include { color: var(--green); }
+.srule .kind-exclude { color: #ff8b8b; }
+label.sw { position: relative; display: inline-flex; cursor: pointer; }
+label.sw input { position: absolute; opacity: 0; pointer-events: none; }

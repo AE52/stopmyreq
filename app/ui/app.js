@@ -14,6 +14,10 @@ const hRows = new Map();
 let hSel = null;
 let hStatusFilter = '';
 
+// Feature files add functions here
+const onStatus = []; // called with every status
+const onTab = [];    // called with the name of the opened tab
+
 // ---------- helpers ----------
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -171,6 +175,7 @@ function renderStatus(s) {
 
   if (!queue.size) renderQueueEmpty();
   renderMcp(s);
+  for (const fn of onStatus) fn(s);
 }
 
 const set = (patch) => call('set', { patch }).catch((e) => toast(e.message, 'error'));
@@ -191,6 +196,7 @@ function showTab(name) {
     if (!settingsDirty()) fillSettingsForm();
     loadBrowsers();
   }
+  for (const fn of onTab) fn(name);
 }
 const activeTab = () => document.querySelector('.tab.active').id;
 
@@ -281,6 +287,7 @@ $('btnQToRepeater').onclick = () => {
 // ---------- history ----------
 
 function rowMatches(h) {
+  if ($('hInScope').checked && !h.inScope) return false;
   if ($('hHideStatic').checked && STATIC_RE.test(h.path)) return false;
   if (hStatusFilter === 'err' && !h.error) return false;
   if (hStatusFilter && hStatusFilter !== 'err' && String(h.status ?? '')[0] !== hStatusFilter) return false;
@@ -342,6 +349,7 @@ function updateHInfo() {
   $('hEmpty').classList.toggle('hidden', hist.size > 0);
   $('btnClear').disabled = !hist.size;
   $('btnHToRepeater').disabled = hSel == null;
+  $('btnHScope').disabled = hSel == null || !!hist.get(hSel)?.inScope;
   $('btnCurl').disabled = hSel == null;
   $('btnHar').disabled = !shown;
 }
@@ -354,6 +362,7 @@ function refilter() {
 $('hFilter').oninput = refilter;
 $('hFilterClear').onclick = () => { $('hFilter').value = ''; refilter(); $('hFilter').focus(); };
 $('hHideStatic').onchange = refilter;
+$('hInScope').onchange = refilter;
 for (const b of $('hStatus').querySelectorAll('button')) {
   b.onclick = () => {
     hStatusFilter = b.dataset.s;
@@ -655,13 +664,13 @@ for (const split of document.querySelectorAll('.split')) {
 
 // ---------- keyboard ----------
 
-const TABS = ['intercept', 'history', 'repeater', 'settings'];
+const TABS = ['intercept', 'history', 'repeater', 'settings', 'sites'];
 
 document.addEventListener('keydown', (e) => {
   const tab = activeTab();
   const mod = e.metaKey || e.ctrlKey;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if (mod && /^Digit[1-4]$/.test(e.code)) { e.preventDefault(); showTab(TABS[Number(e.code.slice(5)) - 1]); return; }
+  if (mod && /^Digit[1-9]$/.test(e.code)) { const t = TABS[Number(e.code.slice(5)) - 1]; if (t) { e.preventDefault(); showTab(t); } return; }
   if (mod && e.code === 'KeyF' && tab === 'intercept') { e.preventDefault(); forwardSel(); }
   else if (mod && e.code === 'KeyF' && tab === 'history') { e.preventDefault(); $('hFilter').focus(); $('hFilter').select(); }
   else if (mod && e.code === 'KeyD' && tab === 'intercept') { e.preventDefault(); dropSel(); }

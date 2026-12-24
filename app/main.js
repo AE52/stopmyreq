@@ -9,6 +9,8 @@ const { BROWSERS, IDS } = require('./browsers');
 const { toCurl } = require('./export');
 const { parseRawRequest } = require('./raw');
 const { McpServer, newToken } = require('./mcp');
+const { migrateScope, cleanRules } = require('./scope');
+const { trafficCommands } = require('./traffic');
 
 const isMac = process.platform === 'darwin';
 
@@ -27,7 +29,10 @@ const DEFAULTS = {
   intercept: false,
   interceptResponses: false,
   kill: false,
-  scope: '',
+  scope: '',           // extra intercept filter (regex)
+  scopeRules: [],      // target scope, see scope.js
+  interceptInScope: false,
+  captureInScope: false,
   exclude: '\\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css|js|mjs|map)(\\?|#|$)',
   historyLimit: 5000,
   killShortcut: 'CommandOrControl+Shift+9',
@@ -39,7 +44,7 @@ const PERSIST_SKIP = new Set(['kill', 'intercept']);
 
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 
-let win, tray, proxy, ca, sysProxy, mcp;
+let win, tray, proxy, ca, sysProxy, mcp, traffic;
 let mcpTokenFile;
 let S;
 let settingsFile;
@@ -48,9 +53,10 @@ let frozenCount = 0;
 
 function loadSettings() {
   let s;
-  try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), kill: false, intercept: false }; }
+  try { s = { ...DEFAULTS, ...migrateScope(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))), kill: false, intercept: false }; }
   catch { s = { ...DEFAULTS }; }
   s.browsers = Array.isArray(s.browsers) ? s.browsers.filter((b) => IDS.includes(b)) : DEFAULTS.browsers;
+  s.scopeRules = cleanRules(s.scopeRules);
   return s;
 }
 
@@ -113,6 +119,7 @@ async function applySettings(patch) {
     if (S.systemProxy) await sysProxy.enable(proxy.port);
     else await sysProxy.restore();
   }
+  if (S.scopeRules !== prev.scopeRules) proxy.refreshHistory();
   if (S.killShortcut !== prev.killShortcut) registerShortcut();
   if (S.mcp !== prev.mcp || S.mcpPort !== prev.mcpPort) await restartMcp();
   refreshUi();
@@ -245,7 +252,9 @@ async function handle(msg) {
       const running = new Set((await networkPids()).map((p) => p.browser));
       return BROWSERS.map((b) => ({ id: b.id, name: b.name, running: running.has(b.id), supported: isMac ? true : b.win.length > 0 }));
     }
-    default: throw new Error(`Unknown command: ${msg.cmd}`);
+    default:
+      if (Object.hasOwn(traffic, msg.cmd)) return traffic[msg.cmd](msg);
+      throw new Error(`Unknown command: ${msg.cmd}`);
   }
 }
 
@@ -279,6 +288,7 @@ app.whenReady().then(async () => {
     proxy.on(ev, (data) => send({ type: ev, data }));
   }
   proxy.on('status', refreshUi);
+  traffic = trafficCommands({ proxy, settings: () => S, setSettings });
 
   try {
     await proxy.start(S.port);

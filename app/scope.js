@@ -140,4 +140,11 @@ function rulesFromOldScope(text) {
   return rules.length ? rules : null;
 }
 
-module.exports = { Scope, cleanRules, ruleError, ruleFromUrl, sameRule, rulesFromOldScope };
+// Settings saved before scope rules existed -> new settings
+function migrateScope(saved) {
+  if (saved.scopeRules !== undefined || !saved.scope) return saved;
+  const rules = rulesFromOldScope(saved.scope);
+  return rules ? { ...saved, scope: '', scopeRules: rules, interceptInScope: true } : saved;
+}
+
+module.exports = { Scope, cleanRules, ruleError, ruleFromUrl, sameRule, rulesFromOldScope, migrateScope };

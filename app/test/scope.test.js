@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { Scope, cleanRules, ruleError, ruleFromUrl, rulesFromOldScope } = require('../scope');
+const { Scope, cleanRules, ruleError, ruleFromUrl, rulesFromOldScope, migrateScope } = require('../scope');
 
 const inc = (host, more) => ({ enabled: true, include: true, mode: 'simple', protocol: 'any', host, path: '', ...more });
 const exc = (host, more) => inc(host, { include: false, ...more });
@@ -73,4 +73,11 @@ test('old scope regex becomes rules only when it names hosts', () => {
   for (const s of ['', 'api', 'login\\.php', '/api/', '(a|b)\\.com', '\\d+', 'example\\.', 'a.*\\.com', '[', 'a\\.com|login']) {
     assert.equal(rulesFromOldScope(s), null, s);
   }
+});
+
+test('saved settings from older versions', () => {
+  assert.deepEqual(migrateScope({ scope: 'a\\.com', port: 1 }),
+    { scope: '', port: 1, interceptInScope: true, scopeRules: [inc('a.com'), inc('*.a.com')] });
+  const keep = [{ scope: 'login' }, { scope: '' }, {}, { scope: 'a\\.com', scopeRules: [] }];
+  for (const s of keep) assert.equal(migrateScope(s), s);
 });

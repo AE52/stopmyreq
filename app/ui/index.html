@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
   <title>StopMyReq</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="traffic.css">
 </head>
 <body>
   <aside class="sidebar">
@@ -22,6 +23,10 @@
       <button data-tab="history">
         <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
         <span>History</span><span id="hCount" class="badge"></span>
+      </button>
+      <button data-tab="sites">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><rect x="14" y="17" width="7" height="5" rx="1"/><path d="M6 8v11.5h8M6 12.5h8"/></svg>
+        <span>Sites</span>
       </button>
       <button data-tab="repeater">
         <svg viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
@@ -119,9 +124,11 @@
             <button data-s="err">Errors</button>
           </div>
           <label class="check"><input type="checkbox" id="hHideStatic" checked> Hide static files</label>
+          <label class="check"><input type="checkbox" id="hInScope"> In scope only</label>
           <label class="check"><input type="checkbox" id="hFollow" checked> Auto-scroll</label>
           <div class="toolbar-spacer"></div>
           <span id="hInfo" class="muted"></span>
+          <button id="btnHScope" title="Add the host of the selected request to the scope">Add to scope</button>
           <button id="btnHToRepeater">Send to Repeater</button>
           <button id="btnHar" title="Save the requests in the list as a HAR file">Export HAR</button>
           <button id="btnClear" class="danger-ghost">Clear</button>
@@ -150,6 +157,73 @@
               <div class="pane-head"><span>Response</span><button class="icon-btn copy" data-copy="hRes" title="Copy">Copy</button></div>
               <pre id="hRes" class="code view"></pre>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sites: site map and scope -->
+      <section id="sites" class="tab">
+        <div class="toolbar">
+          <div class="segmented" id="siView">
+            <button data-v="map" class="on">Site map</button>
+            <button data-v="scope">Scope <span id="scCount" class="seg-count"></span></button>
+          </div>
+          <div id="siTools" class="tools">
+            <div class="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input id="siFilter" placeholder="Find a site or path" spellcheck="false">
+            </div>
+            <label class="check"><input type="checkbox" id="siInScope"> In scope only</label>
+          </div>
+          <div class="toolbar-spacer"></div>
+          <span id="siInfo" class="muted"></span>
+        </div>
+
+        <div id="siMap" class="split h" data-split="sites">
+          <div class="pane tree-pane">
+            <div id="siTree" class="tree" role="tree" tabindex="0"></div>
+            <div id="siEmpty" class="empty"><h4 id="siEmptyTitle"></h4><p id="siEmptyText"></p></div>
+          </div>
+          <div class="gutter"></div>
+          <div class="pane">
+            <div class="pane-head"><span id="siTitle" class="ellipsis muted">Nothing selected</span><button id="btnSiCopy" class="icon-btn copy">Copy URL</button></div>
+            <div id="siDetail" class="site-detail hidden">
+              <div id="siFacts" class="facts"></div>
+              <div class="row wrap">
+                <button id="btnSiAdd" class="primary">Add to scope</button>
+                <button id="btnSiExclude">Exclude from scope</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th class="c-id">#</th><th class="c-m">Method</th><th>Path</th><th class="c-s">Status</th><th class="c-n">Size</th></tr></thead>
+                  <tbody id="siRows"></tbody>
+                </table>
+              </div>
+              <div id="siMore" class="muted small-note"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="siScope" class="scope-view hidden">
+          <div class="card wide">
+            <div class="card-head"><h3>Scope rules</h3><span id="scState" class="chip"></span></div>
+            <p class="desc">Say which hosts belong to your test. Exclude rules win over include rules.
+              In simple mode * stands for any text: <code>example.com</code>, <code>*.example.com</code>, <code>localhost:3000</code>. A path covers everything below it.
+              In regex mode the host has to match completely, the path is searched in the path and query.</p>
+            <div id="scRules" class="rule-list"></div>
+            <div class="row wrap">
+              <button id="btnScInclude" class="primary">Add include rule</button>
+              <button id="btnScExclude">Add exclude rule</button>
+            </div>
+            <label class="field"><span>Test a URL</span>
+              <span class="row"><input id="scTest" class="grow" placeholder="https://example.com/path" spellcheck="false"><span id="scTestResult" class="chip hidden"></span></span></label>
+          </div>
+          <div class="card wide">
+            <h3>Use the scope for</h3>
+            <label class="opt"><input type="checkbox" id="scIntercept"><span class="track"></span>
+              <span><b>Intercept only requests in scope</b><small>Everything else passes through without stopping.</small></span></label>
+            <label class="opt"><input type="checkbox" id="scCapture"><span class="track"></span>
+              <span><b>Record only requests in scope</b><small>Other requests do not show up in History. The kill switch still stops them.</small></span></label>
           </div>
         </div>
       </section>
@@ -272,5 +346,6 @@ Accept: */*
 
   <div id="toasts" class="toasts"></div>
   <script src="app.js"></script>
+  <script src="sites.js"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ const tls = require('tls');
 const { EventEmitter } = require('events');
 const R = require('./raw');
 const X = require('./export');
+const { Scope } = require('./scope');
 const { processForPort } = require('./system');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'transfer-encoding',
@@ -138,7 +139,20 @@ class InterceptProxy extends EventEmitter {
     return { target: !proc || (!!proc.browser && (this.S.browsers || ['chrome']).includes(proc.browser)), proc };
   }
 
-  inScope(url) {
+  // Compiled target scope, rebuilt when the rules change
+  get scope() {
+    if (!this.scopeCache || this.scopeFrom !== this.S.scopeRules) {
+      this.scopeFrom = this.S.scopeRules;
+      this.scopeCache = new Scope(this.scopeFrom);
+    }
+    return this.scopeCache;
+  }
+
+  records(url) { return !!this.S.capture && (!this.S.captureInScope || this.scope.matches(url)); }
+
+  // Should this request stop in the intercept queue?
+  intercepts(url) {
+    if (this.S.interceptInScope && !this.scope.matches(url)) return false;
     try {
       if (this.S.scope && !new RegExp(this.S.scope, 'i').test(url)) return false;
       if (this.S.exclude && new RegExp(this.S.exclude, 'i').test(url)) return false;
@@ -168,8 +182,9 @@ class InterceptProxy extends EventEmitter {
     const { target, proc } = await this.isTarget(sock.remotePort);
     if (sock.destroyed) return;
 
+    const url = `https://${req.url}/`;
     if (target && this.S.kill) {
-      this.addHistory({ method: 'CONNECT', url: `https://${req.url}/`, kind: 'tunnel', proc, error: 'KILL SWITCH' }, true);
+      if (this.records(url)) this.addHistory({ method: 'CONNECT', url, kind: 'tunnel', proc, error: 'KILL SWITCH' }, true);
       sock.end('HTTP/1.1 503 StopMyReq Kill Switch\r\n\r\n');
       return;
     }
@@ -186,8 +201,8 @@ class InterceptProxy extends EventEmitter {
     }
 
     // Blind tunnel (no MITM): only the host is visible
-    const entry = target && this.S.capture
-      ? this.addHistory({ method: 'CONNECT', url: `https://${req.url}/`, kind: 'tunnel', proc }) : null;
+    const entry = target && this.records(url)
+      ? this.addHistory({ method: 'CONNECT', url, kind: 'tunnel', proc }) : null;
     const up = net.connect(port, host, () => {
       sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head?.length) up.write(head);
@@ -215,7 +230,7 @@ class InterceptProxy extends EventEmitter {
     if (target && this.S.kill) return sock.destroy();
     let u;
     try { u = new URL(url); } catch { return sock.destroy(); }
-    const entry = target && this.S.capture
+    const entry = target && this.records(url)
       ? this.addHistory({ method: req.method, url: url.replace(/^http/, 'ws'), kind: 'ws', proc,
         reqHeaders: R.pairsFromRaw(req.rawHeaders) }) : null;
     const port = Number(u.port) || (scheme === 'https:' ? 443 : 80);
@@ -249,12 +264,12 @@ class InterceptProxy extends EventEmitter {
     res.on('error', () => {});
 
     if (target && this.S.kill) {
-      if (this.S.capture) this.addHistory({ method: req.method, url, proc, error: 'KILL SWITCH' }, true);
+      if (this.records(url)) this.addHistory({ method: req.method, url, proc, error: 'KILL SWITCH' }, true);
       res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
       return res.end('StopMyReq: kill switch is on, request blocked.');
     }
 
-    const intercepted = target && this.S.intercept && this.inScope(url);
+    const intercepted = target && this.S.intercept && this.intercepts(url);
     // Big and open-ended uploads are streamed (body stays null) unless something here needs all of it
     const length = req.headers['content-length'];
     let body = null;
@@ -265,7 +280,7 @@ class InterceptProxy extends EventEmitter {
     let headers = R.pairsFromRaw(req.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection');
     let method = req.method;
     let reqUrl = url;
-    const entry = target && this.S.capture
+    const entry = target && this.records(url)
       ? this.addHistory({ method, url, proc, reqHeaders: headers, ...(body ? storedReqBody(body) : {}) }) : null;
 
     // Intercept (request stage)
@@ -489,12 +504,18 @@ class InterceptProxy extends EventEmitter {
     }, 120);
   }
 
+  // Scope rules changed: every row needs its scope mark again
+  refreshHistory() {
+    for (const id of this.history.keys()) this.dirty.add(id);
+    if (this.dirty.size) this.markDirty(this.dirty.values().next().value);
+  }
+
   histSummary(e) {
     let host = '', path = e.url;
     try { const u = new URL(e.url); host = u.host; path = u.pathname + u.search; } catch {}
     const mime = (e.resHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '').split(';')[0];
     return { id: e.id, ts: e.ts, kind: e.kind, method: e.method, url: e.url, host, path, status: e.status,
-      mime, size: e.size, error: e.error, done: e.done, edited: !!e.edited, process: e.process, ms: e.ms };
+      mime, size: e.size, error: e.error, done: e.done, edited: !!e.edited, process: e.process, ms: e.ms, inScope: this.scope.matches(e.url) };
   }
 
   detail(id) {

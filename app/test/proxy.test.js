@@ -316,3 +316,21 @@ test('only the selected browsers are targets', async () => {
     assert.equal(await t(null), true); // unknown process: play safe
   } finally { settings.chromeOnly = false; delete settings.browsers; proxy.portProc.delete(1); }
 });
+
+test('intercept and recording can be limited to scope', async () => {
+  const last = () => [...proxy.history.values()].pop()?.url || '';
+  settings.scopeRules = [{ host: `127.0.0.1:${originPort}`, path: '/in' }];
+  settings.captureInScope = settings.interceptInScope = settings.intercept = true;
+  const held = [];
+  const onAdd = (item) => { held.push(new URL(item.url).pathname); proxy.decide(item.id, { action: 'forward' }); };
+  proxy.on('queue-add', onAdd);
+  try {
+    await viaProxy('/in/a');
+    await viaProxy('/out');
+    assert.deepEqual(held, ['/in/a']);
+    assert.match(last(), /\/in\/a$/);
+    assert.equal(proxy.histSummary([...proxy.history.values()].pop()).inScope, true);
+    settings.scopeRules = [];
+    assert.equal(proxy.histSummary([...proxy.history.values()].pop()).inScope, false);
+  } finally { proxy.off('queue-add', onAdd); Object.assign(settings, { scopeRules: [], captureInScope: false, interceptInScope: false, intercept: false }); }
+});
