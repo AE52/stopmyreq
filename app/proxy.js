@@ -199,6 +199,7 @@ class InterceptProxy extends EventEmitter {
     this.portProc = new Map();     // client port -> Promise<process info>
     this.clientSockets = new Set();
     this.upstreams = new Set();
+    this.repeats = new Set(); // Repeater requests on their way
     this.authority = new Map();    // client port -> host:port it asked for with CONNECT
     this.sockets = new Map();      // history id or symbol -> open WebSocket connection
     this.wsDirty = new Map();      // history id -> changed messages
@@ -302,6 +303,7 @@ class InterceptProxy extends EventEmitter {
     }
     for (const u of this.upstreams) if (u.target) u.destroy();
     for (const c of this.sockets.values()) if (c.target) c.destroy();
+    for (const r of this.repeats) r.destroy(new Error('The kill switch was turned on'));
     await Promise.all(jobs);
   }
 
@@ -976,6 +978,7 @@ class InterceptProxy extends EventEmitter {
 
   oneShot(method, url, headers, body) {
     return new Promise((resolve, reject) => {
+      if (this.S.kill) throw new Error('The kill switch is on. Release it to send requests.');
       const u = new URL(url);
       const mod = u.protocol === 'https:' ? https : http;
       const hdrs = toHeaderObject(headers);
@@ -984,8 +987,10 @@ class InterceptProxy extends EventEmitter {
         method, headers: hdrs, servername: serverName(u.hostname), timeout: 30000 }, async (res) => {
         try {
           resolve({ status: res.statusCode, statusText: res.statusMessage, headers: R.pairsFromRaw(res.rawHeaders), body: await collect(res) });
-        } catch (e) { reject(e); }
+        } catch (e) { reject(this.S.kill ? new Error('The kill switch was turned on') : e); }
       });
+      this.repeats.add(req);
+      req.on('close', () => this.repeats.delete(req));
       req.on('timeout', () => req.destroy(new Error('Timed out (30 s)')));
       req.on('error', reject);
       req.end(body);

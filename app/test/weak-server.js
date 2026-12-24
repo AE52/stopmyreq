@@ -1,5 +1,6 @@
 // A small site with deliberate mistakes, only for tests. Listens on 127.0.0.1.
 const http = require('http');
+const { Scope } = require('../scope');
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -55,7 +56,7 @@ function start() {
   });
 }
 
-// Stand-in with the same contract as app/scope.js: { matches(url), empty }
-const scopeOf = (...hosts) => ({ empty: !hosts.length, matches: (url) => { try { return hosts.includes(new URL(url).host); } catch { return false; } } });
+// Scope with just these hosts
+const scopeOf = (...hosts) => new Scope(hosts.map((host) => ({ host })));
 
 module.exports = { start, scopeOf };

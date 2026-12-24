@@ -61,6 +61,7 @@ class TokenCollector extends EventEmitter {
     this.count = 0;
     this.job = null;
     this.timer = null;
+    this.finding = new AbortController(); // cuts find()
   }
 
   request(cfg) {
@@ -71,7 +72,8 @@ class TokenCollector extends EventEmitter {
 
   // Sends the request once and lists what could be a token
   async find(cfg) {
-    const r = await sendGated(this.gate, this.request(cfg));
+    const signal = this.finding.signal;
+    const r = await sendGated(this.gate, this.request(cfg), { signal });
     return { status: r.status, items: candidates(r.headers, bodyOf(await responseText(r))) };
   }
 
@@ -129,7 +131,11 @@ class TokenCollector extends EventEmitter {
 
   pause() { this.job?.pause(''); }
   resume() { this.job?.resume(); }
-  stop(reason = '') { this.job?.stop(reason); }
+  stop(reason = '') {
+    this.job?.stop(reason);
+    this.finding.abort(new Error(reason || 'Stopped'));
+    this.finding = new AbortController();
+  }
 }
 
 module.exports = { TokenCollector, extract, candidates, DEFAULTS };

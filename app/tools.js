@@ -104,6 +104,7 @@ class Tools {
 
   async repeaterSend({ id, raw, scheme, follow }) {
     this.repeater.update(id, { raw, scheme, follow });
+    if (this.ctx.settings?.kill) throw new Error('The kill switch is on. Release it to send requests.');
     let result;
     try {
       const r = await this.ctx.proxy.repeat(raw, scheme, follow);

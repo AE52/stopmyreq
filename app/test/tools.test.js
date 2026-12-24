@@ -6,7 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Tools } = require('../tools');
-const { start, scopeOf } = require('./weak-server');
+const { InterceptProxy } = require('../proxy');
+const { start } = require('./weak-server');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smr-tools-'));
 let web;
@@ -45,9 +46,8 @@ test('without scope rules nothing that sends on its own starts', async () => {
 });
 
 test('the kill switch stops every tool at once', async () => {
-  const settings = {};
+  const settings = { scopeRules: [{ host: web.host }] };
   const { tools, call, store } = make(settings);
-  tools.scope = () => scopeOf(web.host);
   const lists = [{ type: 'range', from: 1, to: 100 }];
   call('runnerStart', { cfg: { raw: raw(), scheme: 'http:', delay: 0, lists } });
   call('tokenStart', { cfg: { raw: raw().replace('⟦⟧', ''), scheme: 'http:', delay: 0, where: { from: 'cookie', name: 'a' } } });
@@ -94,5 +94,30 @@ test('payload files come from the open dialog', async () => {
   assert.deepEqual([f.name, f.count], ['w.txt', 2]);
   assert.equal(call('runnerPreview', { cfg: { raw: raw(), lists: [{ type: 'file', file: f.id }] } }).total, 2);
   assert.ok(!tools.has('constructor') && !tools.has('nope'));
+  tools.close();
+});
+
+test('the kill switch blocks Repeater and cuts a send that is on its way', async () => {
+  const settings = { kill: false, historyLimit: 10, chromeOnly: false };
+  const proxy = new InterceptProxy({ ca: {}, settings });
+  const tools = new Tools({ dir, proxy, settings });
+  const id = tools.repeater.active;
+  const send = (path) => tools.handle({ cmd: 'rtSend', id, raw: `GET ${path} HTTP/1.1\nHost: ${web.host}\n\n`, scheme: 'http:' });
+  assert.equal((await send('/a')).current.status, 200);
+  const slow = send('/slow?ms=2000');
+  await tick(100);
+  settings.kill = true;
+  const t0 = Date.now();
+  await proxy.applyKill();
+  const cut = (await slow).current;
+  assert.ok(cut.error && Date.now() - t0 < 500);
+  assert.match(cut.response, /kill switch was turned on/);
+  const hits = web.hits.length;
+  await assert.rejects(send('/b'), /kill switch is on/);
+  await assert.rejects(proxy.repeat(`GET /b HTTP/1.1\nHost: ${web.host}\n\n`, 'http:'), /kill switch is on/); // what the MCP tool uses
+  assert.equal(web.hits.length, hits);
+  assert.equal(tools.repeater.state().tab.count, 2, 'a refused send is not in the send history');
+  settings.kill = false;
+  assert.equal((await send('/b')).current.status, 200);
   tools.close();
 });

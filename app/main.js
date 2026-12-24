@@ -251,7 +251,6 @@ async function handle(msg) {
     case 'forwardAll': for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'forward' }); return;
     case 'dropAll': for (const id of [...proxy.queue.keys()]) proxy.decide(id, { action: 'drop' }); return;
     case 'detail': return proxy.detail(msg.id);
-    case 'repeat': return proxy.repeat(msg.raw, msg.scheme, msg.follow);
     case 'clearHistory': return proxy.clearHistory();
     case 'copy': clipboard.writeText(String(msg.text ?? '')); return true;
     case 'mcpInfo': return mcpInfo();
