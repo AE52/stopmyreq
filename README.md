@@ -1,7 +1,7 @@
 # StopMyReq
 
 A small desktop app for macOS and Windows that stops requests from your open browser windows with one key.
-Works with Chrome, Edge, Brave, Arc, Vivaldi and Opera. No browser restart, no extension. It also works as a simple intercepting proxy, a bit like Burp.
+Works with Chrome, Edge, Brave, Arc, Vivaldi and Opera. No browser restart, no extension. It is also an intercepting proxy with the tools you need to test your own web apps: rules, a request runner, security checks, WebSocket messages and more.
 
 [Türkçe](#türkçe)
 
@@ -43,7 +43,23 @@ npm start
 - **Kill switch** (`Cmd+Shift+9` / `Ctrl+Shift+9`, works while the browser is in front): blocks new requests, closes open connections and drops queued ones. It can also pause the browser's network process so open WebSockets stop too.
 - **Intercept**: hold requests (and responses if you want), edit the raw text, then forward or drop.
 - **History**: requests and decoded responses with the process they came from. Filter by text or status, move with the arrow keys. Copy a request as cURL or save the list as a HAR file.
-- **Repeater**: edit a request and send it again.
+- **Repeater**: named tabs that survive a restart. Edit a request, send it again and step back through earlier sends.
+- **Sites and scope**: a tree of every host and path you have seen. Say what is in scope, and limit History and Intercept to it.
+- **Rules**: change URLs, headers, bodies and status codes on the fly, as text or regex. History keeps the original next to the changed version.
+- **Search and notes**: search headers and bodies, filter by method, status, type and size, and mark requests with colours and notes.
+- **WebSocket messages**: read, hold, edit, drop and send them, compressed ones too.
+- **Runner**: mark positions in a request and fill them from lists, number ranges or files. Sort and filter the results.
+- **Compare**: any two requests or responses, by line or by word.
+- **Converter**: chain steps such as URL, Base64, hex, gzip, JWT and hashes. It suggests likely encodings.
+- **Token test**: check how random session tokens look.
+- **Checks**: passive checks point out missing headers, weak cookies, open CORS and leaked secrets without sending anything. Active checks look for reflected input, SQL errors, open redirects and path problems. Export the findings as HTML or JSON.
+- **Projects**: save everything as one file and open it later. HAR files can be imported.
+
+![Findings in StopMyReq](docs/checks.png)
+
+### Limits on the tools that send requests
+
+Runner, token collection and active checks only send to hosts in your scope, slowly by default, and stop when you turn on the kill switch. Active checks are off at every start and ask you to confirm each host first. Only test systems you own or have permission to test.
 - **Browsers**: pick which browsers to stop in Settings. Traffic from other apps passes through untouched.
   Only Chrome is tested so far, the others use the same Chromium process layout. On Windows, Chromium runs as `chrome.exe` and counts as Chrome.
 
@@ -60,7 +76,9 @@ StopMyReq has a built-in MCP server, so AI tools can read the captured requests 
 
 3. Ask Claude things like "list the failed requests to api.example.com", "show me the login request" or "turn on the kill switch".
 
-Other MCP clients can use **Copy JSON config**. Tools: `get_status`, `list_requests`, `get_request`, `get_curl`, `set_kill_switch`, `set_intercept`, `list_intercepted`, `forward_request`, `drop_request`, `send_request`, `clear_history`.
+Other MCP clients can use **Copy JSON config**. Tools: `get_status`, `list_requests`, `get_request`, `get_curl`, `set_kill_switch`, `set_intercept`, `list_intercepted`, `forward_request`, `drop_request`, `send_request`, `clear_history`, plus tools for scope, the site map, search, rules, Runner and checks.
+
+An AI client can't add a host to the scope or confirm that you may test it. Only you can, in the window.
 
 The server only listens on `127.0.0.1` and needs the token. It is off by default. Keep in mind the AI can see everything StopMyReq records, cookies and tokens too. Turn off **Allow changes** for read only access.
 
@@ -76,7 +94,7 @@ The server only listens on `127.0.0.1` and needs the token. It is off by default
 cd app
 npm run dist:mac   # zip for arm64 and x64
 npm run dist:win   # NSIS installer for x64 and arm64
-npm test           # parser and proxy tests
+npm test           # all tests
 ```
 
 To sign, point these at a `.p12` file (a self-signed code signing certificate works):
@@ -89,7 +107,7 @@ Without them the Mac app gets an ad-hoc signature and the Windows build is unsig
 ## Türkçe
 
 Açık tarayıcı pencerelerindeki istekleri tek tuşla durduran küçük bir macOS ve Windows uygulaması.
-Chrome, Edge, Brave, Arc, Vivaldi ve Opera ile çalışır. Tarayıcıyı yeniden başlatmak ya da eklenti kurmak gerekmez. Burp benzeri basit bir intercept proxy olarak da kullanılabilir.
+Chrome, Edge, Brave, Arc, Vivaldi ve Opera ile çalışır. Tarayıcıyı yeniden başlatmak ya da eklenti kurmak gerekmez. Kendi web uygulamalarını test etmek için de kullanılabilir: kurallar, toplu istek çalıştırıcı, güvenlik kontrolleri, WebSocket mesajları ve daha fazlası.
 
 **Kurulum:** [Releases](https://github.com/AE52/stopmyreq/releases) sayfasından sistemine uygun dosyayı indir. Mac için `mac-arm64` ya da `mac-x64` zip'ini, Windows için `Setup-x64` ya da `Setup-arm64` kurulum dosyasını seç.
 Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta uyarı çıkar:
@@ -103,6 +121,8 @@ Uygulama kendinden imzalı bir sertifikayla imzalı, bu yüzden ilk açılışta
 - **Kill switch** (`Cmd+Shift+9` / `Ctrl+Shift+9`): seçili tarayıcılardan gelen tüm istekleri keser. İstersen tarayıcının ağ sürecini de dondurur.
 - Hangi tarayıcıların durdurulacağını **Settings → Browsers** bölümünden seçebilirsin. Şimdilik sadece Chrome'da test edildi, diğerleri aynı Chromium yapısını kullanıyor.
 - **Intercept**, **History** ve **Repeater** sekmeleriyle istekleri tutabilir, düzenleyip tekrar gönderebilirsin. History'deki bir isteği cURL olarak kopyalayabilir, listeyi HAR dosyası olarak kaydedebilirsin.
+- **Sites, Rules, Runner, Compare, Converter, Token test, Checks:** kapsam ve site haritası, otomatik değiştirme kuralları, toplu istek, karşılaştırma, dönüştürücü, token testi, pasif ve aktif güvenlik kontrolleri. Hepsini tek bir proje dosyasına kaydedebilirsin.
+- Runner, token toplama ve aktif kontroller yalnızca kapsamdaki adreslere istek gönderir. Aktif kontroller her açılışta kapalıdır ve her adres için onay ister. Yalnızca sana ait ya da test izni aldığın sistemlerde kullan.
 - HTTPS içeriğini görmek için **Settings → Trust certificate**.
 - **Claude Code / MCP:** **Settings → AI (MCP)** bölümünden MCP sunucusunu aç, **Copy command** ile kopyaladığın `claude mcp add ...` komutunu terminalde çalıştır. Sonra Claude'a "hata veren istekleri listele" ya da "kill switch'i aç" gibi şeyler sorabilirsin. Sunucu sadece bu bilgisayardan ve token ile erişilebilir, varsayılan olarak kapalıdır. Yapay zeka kaydedilen her şeyi (cookie ve token'lar dahil) görebilir.
 - Uygulama açılmadan önce kurulmuş bağlantılar proxy'den geçmez; "pause network process" seçeneği bunları da durdurur.

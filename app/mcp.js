@@ -11,7 +11,7 @@ const STATIC_RE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css
 const INSTRUCTIONS = `StopMyReq is an intercepting proxy for the user's browser.
 - list_requests / get_request read captured traffic (newest last). Use get_request for headers and bodies.
 - set_kill_switch blocks all browser traffic, set_intercept holds requests until forward_request / drop_request.
-- send_request sends a raw HTTP request (like Burp Repeater).
+- send_request sends a raw HTTP request.
 - search_history looks into headers and bodies, get_site_map lists sites and paths, list_findings shows problems the checks found.
 - add_rule, update_rule and delete_rule change traffic automatically (match and replace).
 - runner_start repeats a request with payloads, active_checks_start probes captured requests. Both only send to URLs in scope (get_scope).
@@ -174,7 +174,7 @@ function buildTools(app) {
     },
     {
       name: 'send_request',
-      description: 'Send a raw HTTP request and return the raw response (like Burp Repeater). Tip: start from get_request output.',
+      description: 'Send a raw HTTP request and return the raw response. Tip: start from get_request output.',
       inputSchema: obj({
         raw: { type: 'string', description: 'e.g. "GET /path HTTP/1.1\\nHost: example.com\\n\\n"' },
         https: { type: 'boolean', description: 'Default true. Used when the first line has a path, not a full URL' },
